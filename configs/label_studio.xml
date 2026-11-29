@@ -1,0 +1,33 @@
+<View>
+  <Header value="Разметьте всю речь. ID спикера сохраняется на протяжении совещания. При перекрытии создайте отдельный регион каждого голоса."/>
+  <Header value="$recording_id"/>
+  <Header value="$chunk_id"/>
+  <Labels name="kind" toName="audio" choice="single">
+    <Label value="speech" background="#66bb6a"/>
+    <Label value="noise" background="#bdbdbd"/>
+    <Label value="vocalization" background="#ffb74d"/>
+  </Labels>
+  <Audio name="audio" value="$audio"/>
+  <View visibleWhen="region-selected">
+    <Header value="Спикер: для речи обязательно; unknown — голос определить невозможно"/>
+    <Choices name="speaker" toName="audio" perRegion="true" choice="single" showInline="true">
+      <Choice value="spk_01"/><Choice value="spk_02"/><Choice value="spk_03"/><Choice value="spk_04"/>
+      <Choice value="spk_05"/><Choice value="spk_06"/><Choice value="spk_07"/><Choice value="spk_08"/>
+      <Choice value="spk_09"/><Choice value="spk_10"/><Choice value="spk_11"/><Choice value="spk_12"/>
+      <Choice value="spk_13"/><Choice value="spk_14"/><Choice value="spk_15"/><Choice value="spk_16"/>
+      <Choice value="spk_17"/><Choice value="spk_18"/><Choice value="spk_19"/><Choice value="spk_20"/>
+      <Choice value="unknown"/>
+    </Choices>
+    <Header value="Разборчивость речи: clear — всё понятно; partial — часть; unintelligible — ничего"/>
+    <Choices name="intelligibility" toName="audio" perRegion="true" choice="single" showInline="true">
+      <Choice value="clear"/><Choice value="partial"/><Choice value="unintelligible"/>
+    </Choices>
+    <Header value="Для speech текст обязателен. Непонятные слова: [неразборчиво]. Для остальных типов оставьте пустым."/>
+    <TextArea name="transcript" toName="audio" perRegion="true" rows="3" maxSubmissions="1"/>
+    <TextArea name="comment" toName="audio" perRegion="true" rows="2" maxSubmissions="1" placeholder="Необязательное примечание"/>
+  </View>
+  <Header value="reviewed: весь фрагмент прослушан, вся речь размечена и текст проверен"/>
+  <Choices name="review_status" toName="audio" choice="single" required="true">
+    <Choice value="draft"/><Choice value="reviewed"/>
+  </Choices>
+</View>

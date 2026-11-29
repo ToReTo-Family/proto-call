@@ -1,0 +1,32 @@
+[project]
+name = "proto-call"
+version = "0.1.0"
+description = "Протоколивование производственных совещаний. Полный стек разработки."
+readme = "README.md"
+authors = [
+    { name = "ToReTo-Family", email = "Sariandor@mail.ru" }
+]
+requires-python = ">=3.12"
+
+dependencies = [
+    "av>=14",
+    "numpy>=2",
+    "soundfile>=0.13",
+    "silero-vad>=6",
+    "torch>=2.5",
+    "torchaudio>=2.5",
+    "python-dotenv>=1",
+    "huggingface-hub>=0.28",
+    "pandas>=3.1.1",
+]
+
+[project.scripts]
+segmentation = "proto_call.segmentation.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.13.8,<0.14.0"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-root = "source"
+module-name = "proto_call"
