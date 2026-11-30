@@ -34,9 +34,9 @@ def prepare(args):
         with sf.SoundFile(mono_path, "w", samplerate=sample_rate, channels=1, subtype="PCM_16") as out:
             for frame in container.decode(stream):
                 for converted in resampler.resample(frame):
-                    out.write(converted.to_ndarray().reshape(-1))
+                    out.write(np.asarray(converted.to_ndarray(), dtype=np.int16).reshape(-1))
             for converted in resampler.resample(None):
-                out.write(converted.to_ndarray().reshape(-1))
+                out.write(np.asarray(converted.to_ndarray(), dtype=np.int16).reshape(-1))
     audio, rate = sf.read(mono_path, dtype="float32")
     if rate != sample_rate or audio.ndim != 1 or not len(audio):
         raise ValueError(f"Не удалось получить непустое моно-аудио {sample_rate} Гц")

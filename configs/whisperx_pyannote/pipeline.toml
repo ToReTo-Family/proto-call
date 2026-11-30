@@ -1,0 +1,27 @@
+[models.asr]
+repo = "openai/whisper-large-v3-turbo"
+revision = "main"
+
+[models.alignment]
+repo = "jonatasgrosman/wav2vec2-large-xlsr-53-russian"
+revision = "main"
+
+[models.diarization]
+repo = "pyannote/speaker-diarization-community-1"
+revision = "main"
+
+[asr]
+chunk_seconds = 30
+stride_seconds = 5
+batch_size = 4
+
+[resources]
+asr_free_gpu_gib = 8
+alignment_free_gpu_gib = 4
+free_ram_gib = 8
+free_disk_gib = 12
+sample_interval_seconds = 1.0
+cpu_threads = 4
+
+[attribution]
+max_gap_seconds = 0.8

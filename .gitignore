@@ -5,13 +5,28 @@ build/
 dist/
 wheels/
 *.egg-info
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.ipynb_checkpoints/
 
-# Virtual environments
-.venv
+# Python environments and local credentials
+.venv/
+.venvs/
 .env
+.env.*
+!.env.example
 
-#
-data/
+# Local recordings, annotations, artifacts and model caches
+/data/
+/.cache/
+*.safetensors
+*.ckpt
+*.pt
+*.pth
+*.onnx
 
-#
-md/
+# Publish project documentation and keep meeting-specific materials local
+/md/*
+!/md/audio_quality_metrics.md
+!/md/proto-сall_pipeline_options.md

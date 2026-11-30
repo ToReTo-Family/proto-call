@@ -1,0 +1,35 @@
+[project]
+name = "nvidia-nemotron-test"
+version = "0.1.0"
+description = "Server-side Nemotron Transcribe evaluation on NVIDIA A100 with CUDA 12.4"
+requires-python = ">=3.11,<3.13"
+dependencies = [
+    "torch==2.6.0",
+    "torchaudio==2.6.0",
+    "transformers",
+    "accelerate>=1.10,<2",
+    "huggingface-hub>=1.31,<3",
+    "numpy==2.2.6",
+    "scipy==1.15.3",
+    "soundfile==0.13.1",
+    "librosa==0.11.0",
+    "python-dotenv==1.1.1",
+    "sentencepiece==0.2.1",
+    "protobuf>=5,<7",
+    "safetensors>=0.8,<1",
+    "lxml>=5.3,<7",
+]
+
+[tool.uv]
+package = false
+environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'"]
+
+[tool.uv.sources]
+torch = { index = "pytorch-cu124" }
+torchaudio = { index = "pytorch-cu124" }
+transformers = { git = "https://github.com/huggingface/transformers.git", rev = "865e28f9d6fd255d8cbad2b8e7ee19a0738e3dbe" }
+
+[[tool.uv.index]]
+name = "pytorch-cu124"
+url = "https://download.pytorch.org/whl/cu124"
+explicit = true

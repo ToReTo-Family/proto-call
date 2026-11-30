@@ -1,6 +1,5 @@
 """Нарезка в целых отсчётах; зависимости только стандартной библиотеки."""
 import json
-import math
 from pathlib import Path
 
 
@@ -53,48 +52,3 @@ def boundaries(total, speech, minimum, target, maximum, pause_ms, sample_rate):
         result.append((start, end, reason))
         start = end
     return result
-
-
-def validate_segments(segments, duration):
-    seen = set()
-    for seg in segments:
-        sid = seg["segment_id"]
-        if sid in seen:
-            raise ValueError(f"Повтор segment_id: {sid}")
-        seen.add(sid)
-        a, b = seg["time_start"], seg["time_end"]
-        if not all(isinstance(x, (int, float)) and math.isfinite(x) for x in (a, b)):
-            raise ValueError(f"Некорректное время: {sid}")
-        if not 0 <= a < b <= duration:
-            raise ValueError(f"Границы вне фрагмента: {sid}")
-        speaker = seg["speaker_id"]
-        if speaker is not None and speaker not in {f"spk_{n:02d}" for n in range(1, 21)}:
-            raise ValueError(f"Неизвестный speaker_id: {speaker}")
-        kind, clarity, text = seg["segment_type"], seg["intelligibility"], seg["transcript"]
-        if kind == "speech":
-            if clarity not in {"clear", "partial", "unintelligible"} or not isinstance(text, str) or not text.strip():
-                raise ValueError(f"Речи нужны текст и разборчивость: {sid}")
-            marker = "[неразборчиво]"
-            if clarity == "clear" and marker in text:
-                raise ValueError(f"Для clear недопустим маркер: {sid}")
-            if clarity == "partial" and (marker not in text or not text.replace(marker, "").strip()):
-                raise ValueError(f"Для partial нужны слова и {marker}: {sid}")
-            if clarity == "unintelligible" and text != marker:
-                raise ValueError(f"Для unintelligible нужен только {marker}: {sid}")
-        elif kind in {"noise", "vocalization"}:
-            if clarity != "not_applicable" or text is not None or (kind == "noise" and speaker is not None):
-                raise ValueError(f"Некорректная неречевая область: {sid}")
-        else:
-            raise ValueError(f"Неизвестный тип: {kind}")
-    speech = [s for s in segments if s["segment_type"] == "speech"]
-    for i, left in enumerate(speech):
-        for right in speech[i + 1:]:
-            overlap = max(left["time_start"], right["time_start"]) < min(left["time_end"], right["time_end"])
-            if overlap and left["speaker_id"] is not None and left["speaker_id"] == right["speaker_id"]:
-                raise ValueError("Пересекающиеся интервалы одного спикера нужно объединить")
-    for seg in segments:
-        seg["is_overlap"] = seg["segment_type"] == "speech" and any(
-            other is not seg and max(seg["time_start"], other["time_start"]) < min(seg["time_end"], other["time_end"])
-            and (seg["speaker_id"] is None or other["speaker_id"] is None or seg["speaker_id"] != other["speaker_id"])
-            for other in speech
-        )

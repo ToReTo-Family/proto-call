@@ -1,77 +1,127 @@
-"""Преобразование полного JSON Label Studio в ручной эталон."""
+"""Преобразование снимка ручной разметки Label Studio в формат ProtoCall."""
+import sys
+from itertools import combinations
 from pathlib import Path
-from .core import read_json, write_json, validate_segments
+from tempfile import NamedTemporaryFile
+from urllib.parse import parse_qs, urlsplit
+
+from .core import read_json, write_json
+
+SPEECH = {"speech", "unintelligible"}
+SPEAKERS = {f"spk_{number:02d}" for number in range(1, 21)} | {"unknown"}
+OVERLAP_MS = 200
+
+
+def single(values):
+    if not isinstance(values, list) or len(values) != 1:
+        raise ValueError("Ожидалось ровно одно значение")
+    return values[0]
+
+
+def read_regions(annotation, chunk):
+    regions = {}
+    status = None
+    for item in annotation["result"]:
+        name, value = item["from_name"], item["value"]
+        if name == "review_status":
+            if status is not None:
+                raise ValueError("Повтор review_status")
+            status = single(value["choices"])
+            continue
+        if name not in {"kind", "speaker", "speaker_labels", "transcript"}:
+            raise ValueError(f"Неизвестное поле {name}")
+        fields = regions.setdefault(item["id"], {})
+        if name in fields:
+            raise ValueError(f"Повтор поля {name} у региона {item['id']}")
+        fields[name] = value
+
+    if regions and status not in {"draft", "reviewed"}:
+        raise ValueError("Нужен статус draft или reviewed")
+    segments = []
+    for rid, fields in regions.items():
+        kind = single(fields["kind"]["labels"])
+        start, end = fields["kind"]["start"], fields["kind"]["end"]
+        if not all(type(t) in (float, int) for t in (start, end)) or not 0 <= start < end <= chunk["duration_seconds"]:
+            raise ValueError(f"{rid}: границы вне чанка ({start}, {end})")
+        speaker = single(fields["speaker"]["choices"]) if "speaker" in fields else None
+        transcript = "\n".join(fields.get("transcript", {}).get("text", [])).strip() or None
+        if kind not in SPEECH | {"noise", "silence"}:
+            raise ValueError(f"{rid}: неизвестный тип {kind}")
+        if (kind in SPEECH and speaker not in SPEAKERS) or (kind not in SPEECH and speaker is not None):
+            raise ValueError(f"{rid}: недопустимый спикер {speaker} для {kind}")
+        if (kind == "speech") != bool(transcript):
+            raise ValueError(f"{rid}: текст требуется только для speech")
+        if "speaker_labels" in fields:
+            color = single(fields["speaker_labels"]["labels"])
+            if color != speaker:
+                print(f"{chunk['chunk_id']} {start:.3f}–{end:.3f} с: speaker={speaker}, цвет={color}", file=sys.stderr)
+        segments.append(dict(region_id=rid, start_sec=start, end_sec=end, segment_type=kind,
+                             speaker_id=speaker, transcript=transcript, is_overlap=False))
+
+    rate = chunk["sample_rate"]
+    for left, right in combinations((s for s in segments if s["segment_type"] in SPEECH), 2):
+        start = round(max(left["start_sec"], right["start_sec"]) * rate)
+        end = round(min(left["end_sec"], right["end_sec"]) * rate)
+        if (end - start) * 1000 <= OVERLAP_MS * rate:
+            continue
+        if left["speaker_id"] == right["speaker_id"] != "unknown":
+            print(f"{chunk['chunk_id']}: пересечение регионов одного спикера "
+                  f"{left['region_id']} и {right['region_id']}", file=sys.stderr)
+            continue
+        left["is_overlap"] = right["is_overlap"] = True
+    return status, sorted(segments, key=lambda s: (s["start_sec"], s["end_sec"], s["region_id"]))
 
 
 def convert(args):
     manifest = read_json(args.manifest)
     tasks = read_json(args.input)
     if not isinstance(tasks, list):
-        raise ValueError("Нужен полный JSON-экспорт Label Studio: список заданий")
-    chunks = {c["chunk_id"]: c for c in manifest["chunks"]}
-    found, output = set(), []
+        raise ValueError("Нужен полный JSON-экспорт Label Studio")
+    recording = manifest["recording_id"]
+    by_path = {chunk["audio_path"]: chunk for chunk in manifest["chunks"]}
+    rate = single(sorted({chunk["sample_rate"] for chunk in by_path.values()}))
+    output, seen = [], set()
     for task in tasks:
-        data = task["data"]
-        cid = data["chunk_id"]
-        if data["recording_id"] != manifest["recording_id"] or cid not in chunks or cid in found:
-            raise ValueError("Чужое или повторное задание в экспорте")
-        found.add(cid)
-        annotations = [a for a in task.get("annotations", []) if not a.get("was_cancelled", False)]
-        if len(annotations) != 1:
-            raise ValueError(f"{cid}: нужна ровно одна завершённая ручная аннотация")
+        annotations = [a for a in task.get("annotations", []) if not a.get("was_cancelled") and a.get("result")]
+        if not annotations:
+            continue
+        if len(annotations) > 1:
+            raise ValueError(f"Задание {task['id']}: несколько аннотаций, требуется выбрать одну")
         annotation = annotations[0]
-        regions, status = {}, None
-        for item in annotation["result"]:
-            name, value = item["from_name"], item["value"]
-            if name == "review_status":
-                status = value["choices"][0]
-                continue
-            if name not in {"kind", "speaker", "intelligibility", "transcript", "comment"}:
-                raise ValueError(f"Неизвестное поле интерфейса: {name}")
-            region = regions.setdefault(item["id"], {})
-            if name in region:
-                raise ValueError("Повтор поля региона")
-            region[name] = value
-        if status not in {"draft", "reviewed"}:
-            raise ValueError(f"{cid}: не указан статус проверки")
-        segments = []
-        for rid, region in regions.items():
-            kind_value = region["kind"]
-            labels = kind_value["labels"]
-            if len(labels) != 1:
-                raise ValueError("Нужен один тип сегмента")
-            kind = labels[0]
-            def choice(name, default=None):
-                values = region.get(name, {}).get("choices", [])
-                if len(values) > 1:
-                    raise ValueError("Нужен один вариант")
-                return values[0] if values else default
-            speaker = choice("speaker")
-            if kind == "speech" and speaker is None:
-                raise ValueError("Выберите спикера или unknown")
-            text = "\n".join(region.get("transcript", {}).get("text", [])).strip()
-            if kind != "speech" and text:
-                raise ValueError("У неречевой области не должно быть транскрипции")
-            clarity = choice("intelligibility")
-            if kind != "speech" and clarity not in {None, "not_applicable"}:
-                raise ValueError("Удалите разборчивость у неречевой области")
-            segments.append({"segment_id": f"{cid}_{rid}", "time_start": kind_value["start"],
-                             "time_end": kind_value["end"], "segment_type": kind,
-                             "speaker_id": None if speaker in {None, "unknown"} else speaker,
-                             "intelligibility": clarity if kind == "speech" else "not_applicable",
-                             "transcript": text if kind == "speech" else None,
-                             "is_overlap": False,
-                             "comment": "\n".join(region.get("comment", {}).get("text", [])).strip() or None})
-        chunk = dict(chunks[cid])
-        validate_segments(segments, chunk["duration_seconds"])
-        chunk.update(segments=sorted(segments, key=lambda s: (s["time_start"], s["time_end"])),
-                     annotation_status=status, label_studio_task_id=task["id"],
-                     label_studio_annotation_id=annotation["id"],
-                     annotator=annotation.get("completed_by"), annotated_at=annotation.get("updated_at"))
-        output.append(chunk)
-    if found != set(chunks):
-        raise ValueError("В экспорте отсутствуют задания из манифеста; экспортируйте весь проект")
+        data = task["data"]
+        url = urlsplit(data["audio"])
+        path = single(parse_qs(url.query)["d"]) if url.query else url.path
+        chunk = by_path.get(path)
+        if chunk is None:
+            raise ValueError(f"Задание {task['id']}: WAV отсутствует в манифесте: {path}")
+        cid = chunk["chunk_id"]
+        if data.get("recording_id", recording) != recording or data.get("chunk_id", cid) != cid:
+            raise ValueError(f"{cid}: идентификаторы задания расходятся с путём WAV")
+        try:
+            status, segments = read_regions(annotation, chunk)
+        except (ValueError, KeyError) as error:
+            raise ValueError(f"{cid}: {error}") from error
+        if not segments:
+            continue
+        if cid in seen:
+            raise ValueError(f"{cid}: повторная разметка чанка")
+        seen.add(cid)
+        output.append(dict(chunk_id=cid, audio_path=f"data/interim/{path}",
+                           start_sample=chunk["start_sample"], end_sample=chunk["end_sample"],
+                           annotation_status=status, label_studio_task_id=task["id"],
+                           label_studio_annotation_id=annotation["id"], segments=segments))
     output.sort(key=lambda c: c["start_sample"])
-    result = {"schema_version": "1.0", "recording_id": manifest["recording_id"], "chunks": output}
-    write_json(args.output, result)
-    print(f"Сохранено {len(output)} фрагментов: {args.output}")
+    result = dict(schema_version="2.0", recording_id=recording, sample_rate_hz=rate,
+                  overlap_threshold_ms=OVERLAP_MS, chunks=output)
+    destination = Path(args.output)
+    if destination.resolve() in {Path(args.input).resolve(), Path(args.manifest).resolve()}:
+        raise ValueError("Для результата нужен отдельный файл")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with NamedTemporaryFile(dir=destination.parent, delete=False) as handle:
+        temp = Path(handle.name)
+    try:
+        write_json(temp, result)
+        temp.replace(destination)
+    finally:
+        temp.unlink(missing_ok=True)
+    print(f"Сохранено чанков: {len(output)}, интервалов: {sum(len(c['segments']) for c in output)}. {destination}")

@@ -1,0 +1,15 @@
+# Параметры архивного опыта для BF16. Размеры фрагментов и контекста в секундах.
+chunk_seconds = 60
+context_seconds = 2
+min_chunk_seconds = 15  # До этой длины можно уменьшать фрагмент после CUDA OOM.
+channel = "mix"         # mix или индекс канала строкой, начиная с "0".
+expected_speakers = 12  # Условие исходного опыта, записывается в метаданные.
+max_new_tokens = 3072
+speaker_threshold = 0.5
+
+# Резерв свободной памяти на каждом GPU и бюджет выгрузки весов в RAM.
+gpu_reserve_gib = 6
+cpu_offload_gib = 0
+# max_gpu_memory_gib = 68  # Опциональное ограничение на каждый видимый GPU.
+cpu_threads = 4
+release_cache = false

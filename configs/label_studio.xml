@@ -1,33 +1,251 @@
 <View>
-  <Header value="Разметьте всю речь. ID спикера сохраняется на протяжении совещания. При перекрытии создайте отдельный регион каждого голоса."/>
+
+  <!-- ======================================== -->
+  <!-- 1. ИНСТРУКЦИЯ ПО РАЗМЕТКЕ               -->
+  <!-- ======================================== -->
+
+  <View style="padding: 16px; background: #f4f7fb; border-radius: 8px; margin-bottom: 15px;">
+
+    <Header value="Разметка аудиозаписи"/>
+
+    <Markdown>
+### Инструкция
+
+**1.** Прослушайте аудиофрагмент и выделите нужный интервал.
+
+**2.** Выберите тип: речь, неразборчивая речь, шум или тишина.
+
+**3.** Для обычной речи укажите спикера и запишите транскрипцию.
+
+**4.** Для неразборчивой речи укажите только спикера. Текст не требуется.
+
+**5.** При одновременной речи создайте отдельный интервал для каждого голоса.
+
+**6.** Используйте одинаковые ID спикеров на протяжении всего совещания.
+
+**7.** Чтобы удалить сегмент, выделите его и нажмите Delete или Backspace.
+
+**8.** После полной проверки фрагмента выберите статус «Проверено».
+    </Markdown>
+
+  </View>
+
+  <!-- ======================================== -->
+  <!-- 2. ИНФОРМАЦИЯ О ФРАГМЕНТЕ               -->
+  <!-- ======================================== -->
+
   <Header value="$recording_id"/>
   <Header value="$chunk_id"/>
-  <Labels name="kind" toName="audio" choice="single">
-    <Label value="speech" background="#66bb6a"/>
-    <Label value="noise" background="#bdbdbd"/>
-    <Label value="vocalization" background="#ffb74d"/>
+
+  <!-- ======================================== -->
+  <!-- 3. СПИКЕРЫ — ЦВЕТНАЯ МЕТКА (ПЕРВАЯ!)    -->
+  <!-- ======================================== -->
+
+  <Labels
+    name="speaker_labels"
+    toName="audio"
+    choice="single"
+  >
+
+    <Label value="spk_01" background="#E53935"/>
+    <Label value="spk_02" background="#8E24AA"/>
+    <Label value="spk_03" background="#3949AB"/>
+    <Label value="spk_04" background="#039BE5"/>
+    <Label value="spk_05" background="#00ACC1"/>
+    <Label value="spk_06" background="#00897B"/>
+    <Label value="spk_07" background="#43A047"/>
+    <Label value="spk_08" background="#7CB342"/>
+    <Label value="spk_09" background="#C0CA33"/>
+    <Label value="spk_10" background="#FDD835"/>
+    <Label value="spk_11" background="#FFB300"/>
+    <Label value="spk_12" background="#FB8C00"/>
+    <Label value="spk_13" background="#F4511E"/>
+    <Label value="spk_14" background="#6D4C41"/>
+    <Label value="spk_15" background="#546E7A"/>
+    <Label value="spk_16" background="#D81B60"/>
+    <Label value="spk_17" background="#5E35B1"/>
+    <Label value="spk_18" background="#1E88E5"/>
+    <Label value="spk_19" background="#0097A7"/>
+    <Label value="spk_20" background="#689F38"/>
+    <Label value="unknown" background="#9E9E9E"/>
+
   </Labels>
+
+  <!-- ======================================== -->
+  <!-- 4. ТИПЫ СЕГМЕНТОВ                       -->
+  <!-- ======================================== -->
+
+  <Header value="1. Тип сегмента" size="5"/>
+
+  <Labels name="kind" toName="audio" choice="single">
+
+    <Label value="speech" background="#4CAF50"/>
+    <Label value="unintelligible" background="#FF9800"/>
+    <Label value="noise" background="#EF5350"/>
+    <Label value="silence" background="#B0BEC5"/>
+
+  </Labels>
+
+  <!-- ======================================== -->
+  <!-- 5. АУДИОПЛЕЕР                            -->
+  <!-- ======================================== -->
+
   <Audio name="audio" value="$audio"/>
-  <View visibleWhen="region-selected">
-    <Header value="Спикер: для речи обязательно; unknown — голос определить невозможно"/>
-    <Choices name="speaker" toName="audio" perRegion="true" choice="single" showInline="true">
-      <Choice value="spk_01"/><Choice value="spk_02"/><Choice value="spk_03"/><Choice value="spk_04"/>
-      <Choice value="spk_05"/><Choice value="spk_06"/><Choice value="spk_07"/><Choice value="spk_08"/>
-      <Choice value="spk_09"/><Choice value="spk_10"/><Choice value="spk_11"/><Choice value="spk_12"/>
-      <Choice value="spk_13"/><Choice value="spk_14"/><Choice value="spk_15"/><Choice value="spk_16"/>
-      <Choice value="spk_17"/><Choice value="spk_18"/><Choice value="spk_19"/><Choice value="spk_20"/>
-      <Choice value="unknown"/>
-    </Choices>
-    <Header value="Разборчивость речи: clear — всё понятно; partial — часть; unintelligible — ничего"/>
-    <Choices name="intelligibility" toName="audio" perRegion="true" choice="single" showInline="true">
-      <Choice value="clear"/><Choice value="partial"/><Choice value="unintelligible"/>
-    </Choices>
-    <Header value="Для speech текст обязателен. Непонятные слова: [неразборчиво]. Для остальных типов оставьте пустым."/>
-    <TextArea name="transcript" toName="audio" perRegion="true" rows="3" maxSubmissions="1"/>
-    <TextArea name="comment" toName="audio" perRegion="true" rows="2" maxSubmissions="1" placeholder="Необязательное примечание"/>
+
+  <!-- ======================================== -->
+  <!-- 6. СПИКЕР (выбор через Choices)         -->
+  <!-- ======================================== -->
+
+  <View
+    visibleWhen="region-selected"
+    whenTagName="kind"
+    whenLabelValue="speech,unintelligible"
+  >
+
+    <View style="padding: 14px; background: #f8fafc; border-radius: 8px; margin-top: 15px;">
+
+      <Header value="2. Спикер" size="5"/>
+
+      <Markdown>
+Выберите говорящего. Если определить голос невозможно, используйте `unknown`.
+
+**Цвет сегмента на шкале определяется выбранным спикером выше (блок speaker_labels).**
+      </Markdown>
+
+      <Choices
+        name="speaker"
+        toName="audio"
+        perRegion="true"
+        choice="single"
+        layout="select"
+      >
+
+        <Choice value="spk_01"/>
+        <Choice value="spk_02"/>
+        <Choice value="spk_03"/>
+        <Choice value="spk_04"/>
+        <Choice value="spk_05"/>
+
+        <Choice value="spk_06"/>
+        <Choice value="spk_07"/>
+        <Choice value="spk_08"/>
+        <Choice value="spk_09"/>
+        <Choice value="spk_10"/>
+
+        <Choice value="spk_11"/>
+        <Choice value="spk_12"/>
+        <Choice value="spk_13"/>
+        <Choice value="spk_14"/>
+        <Choice value="spk_15"/>
+
+        <Choice value="spk_16"/>
+        <Choice value="spk_17"/>
+        <Choice value="spk_18"/>
+        <Choice value="spk_19"/>
+        <Choice value="spk_20"/>
+
+        <Choice value="unknown"/>
+
+      </Choices>
+
+    </View>
+
   </View>
-  <Header value="reviewed: весь фрагмент прослушан, вся речь размечена и текст проверен"/>
-  <Choices name="review_status" toName="audio" choice="single" required="true">
-    <Choice value="draft"/><Choice value="reviewed"/>
-  </Choices>
+
+  <!-- ======================================== -->
+  <!-- 7. ТРАНСКРИПЦИЯ ТОЛЬКО ДЛЯ SPEECH       -->
+  <!-- ======================================== -->
+
+  <View
+    visibleWhen="region-selected"
+    whenTagName="kind"
+    whenLabelValue="speech"
+  >
+
+    <View style="padding: 14px; background: #f0fdf4; border-radius: 8px; margin-top: 10px;">
+
+      <Header value="3. Транскрипция речи" size="5"/>
+
+      <Markdown>
+Запишите произнесённые слова максимально точно.
+
+Сохраняйте повторы, оговорки и короткие ответы.
+
+Для неразборчивой речи используйте отдельную метку `unintelligible`.
+      </Markdown>
+
+      <TextArea
+        name="transcript"
+        toName="audio"
+        perRegion="true"
+        rows="2"
+        maxSubmissions="1"
+        placeholder="Введите транскрипцию..."
+      />
+
+    </View>
+
+  </View>
+
+  <!-- ======================================== -->
+  <!-- 8. НЕРАЗБОРЧИВАЯ РЕЧЬ                  -->
+  <!-- ======================================== -->
+
+  <View
+    visibleWhen="region-selected"
+    whenTagName="kind"
+    whenLabelValue="unintelligible"
+  >
+
+    <View style="padding: 12px; background: #fff7ed; border-radius: 8px; margin-top: 10px;">
+
+      <Header value="Неразборчивая речь" size="5"/>
+
+      <Markdown>
+Слова невозможно уверенно разобрать.
+
+**Транскрипция не требуется.**
+
+Укажите только спикера. Если часть реплики разборчива, выделите её отдельным сегментом `speech`.
+      </Markdown>
+
+    </View>
+
+  </View>
+
+  <!-- ======================================== -->
+  <!-- 9. ЗАВЕРШЕНИЕ РАЗМЕТКИ                  -->
+  <!-- ======================================== -->
+
+  <View style="padding: 14px; background: #f4f7fb; border-radius: 8px; margin-top: 20px;">
+
+    <Header value="4. Завершение разметки" size="5"/>
+
+    <Markdown>
+Выберите **Проверено**, только когда весь фрагмент прослушан, все речевые интервалы размечены, спикеры назначены и транскрипции проверены.
+    </Markdown>
+
+    <Choices
+      name="review_status"
+      toName="audio"
+      choice="single-radio"
+      showInline="true"
+      required="true"
+    >
+
+      <Choice
+        value="draft"
+        html="Черновик"
+        selected="true"
+      />
+
+      <Choice
+        value="reviewed"
+        html="Проверено"
+      />
+
+    </Choices>
+
+  </View>
+
 </View>
