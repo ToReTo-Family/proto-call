@@ -1,0 +1,30 @@
+[models.asr]
+repo = "microsoft/VibeVoice-ASR-HF"
+revision = "main"
+
+[asr]
+# Шаг нарезки записи и общий участок между соседними входами, в секундах.
+core_seconds = 600
+overlap_seconds = 15
+max_new_tokens = 16384
+# Внутренняя порция токенизатора, 8 секунд при 24 кГц. Значение кратно 3200.
+tokenizer_chunk_samples = 192000
+# Максимальный выход границы реплики за пределы блока, в секундах.
+time_tolerance_seconds = 0.5
+seed = 0
+
+[stitching]
+# Минимальное общее время, доля покрытия и отрыв от следующего кандидата.
+min_match_seconds = 1.0
+min_coverage = 0.6
+min_margin_seconds = 0.4
+# Пороги сходства текста и пересечения интервалов для удаления копий.
+duplicate_text_similarity = 0.85
+duplicate_time_iou = 0.5
+
+[resources]
+asr_free_gpu_gib = 28
+free_ram_gib = 16
+free_disk_gib = 25
+sample_interval_seconds = 1.0
+cpu_threads = 4

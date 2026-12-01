@@ -1,0 +1,191 @@
+"""Предварительные проверки и наблюдение за процессом этапа."""
+import csv
+import os
+from pathlib import Path
+import shutil
+import signal
+import subprocess
+from contextlib import contextmanager, nullcontext
+from tempfile import TemporaryDirectory, gettempdir
+from threading import current_thread, main_thread
+from time import perf_counter
+
+import psutil
+
+from .artifacts import event, new_id, read, run_lock, stage_files, validate_result, verify_stage_coverage, write
+
+GIB = 1024 ** 3
+
+
+class InsufficientResources(RuntimeError):
+    def __init__(self, message, *, reason="worker_out_of_memory", **details):
+        super().__init__(message)
+        self.reason = reason
+        self.details = details
+
+
+def gpu_query(query, gpu=None, *, processes=False):
+    mode = "compute-apps" if processes else "gpu"
+    command = ["nvidia-smi", f"--query-{mode}={query}", "--format=csv,noheader,nounits"]
+    if gpu is not None:
+        command.extend(["-i", str(gpu)])
+    result = subprocess.run(command, check=True, capture_output=True, text=True, timeout=10)
+    return list(csv.reader(result.stdout.splitlines(), skipinitialspace=True))
+
+
+def preflight(request, gpu, root, cache):
+    limits = request["config"]["resources"]
+    stage = request["stage"]
+    free_ram = psutil.virtual_memory().available / GIB
+    disks = {str(path): shutil.disk_usage(path).free / GIB for path in (root, cache, gettempdir())}
+    if free_ram < limits["free_ram_gib"]:
+        raise InsufficientResources(f"Доступно {free_ram:.1f} GiB RAM, требуется {limits['free_ram_gib']} GiB",
+                                    reason="insufficient_ram", available_gib=free_ram,
+                                    required_gib=limits["free_ram_gib"])
+    for path, free in disks.items():
+        if free < limits["free_disk_gib"]:
+            raise InsufficientResources(f"{path}: свободно {free:.1f} GiB, требуется {limits['free_disk_gib']} GiB",
+                                        reason="insufficient_disk", available_gib=free,
+                                        required_gib=limits["free_disk_gib"])
+    result = {"free_ram_gib": free_ram, "free_disk_gib": disks}
+    if gpu is not None:
+        uuid, name, free = gpu_query("uuid,name,memory.free", gpu)[0]
+        resource_stage = "asr" if stage == "clips" else stage
+        required = limits[f"{resource_stage}_free_gpu_gib"]
+        if int(free) * 1024 ** 2 / GIB < required:
+            raise InsufficientResources(f"{uuid}: свободно {free} MiB VRAM, требуется {required} GiB",
+                                        reason="insufficient_vram", available_gib=int(free) / 1024,
+                                        required_gib=required, gpu_uuid=uuid)
+        result["gpu"] = {"uuid": uuid, "name": name, "free_vram_mib": int(free)}
+    return result
+
+
+def observe(process, gpu, peaks):
+    try:
+        parent = psutil.Process(process.pid)
+        pids = {parent.pid, *(child.pid for child in parent.children(recursive=True))}
+    except psutil.NoSuchProcess:
+        return
+    rss = 0
+    for pid in pids:
+        try:
+            rss += psutil.Process(pid).memory_info().rss
+        except psutil.Error:
+            continue
+    peaks["peak_rss_bytes"] = max(peaks["peak_rss_bytes"], rss)
+    if gpu is not None:
+        try:
+            memory = [int(usage) for pid, usage in gpu_query("pid,used_gpu_memory", gpu, processes=True)
+                      if pid.isdigit() and int(pid) in pids and usage.isdigit()]
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return
+        if memory:
+            peaks["peak_process_vram_mib"] = max(peaks["peak_process_vram_mib"] or 0, sum(memory))
+
+
+@contextmanager
+def interrupt_on_term():
+    def interrupt(signum, frame):
+        raise KeyboardInterrupt
+
+    manages_signals = current_thread() is main_thread()
+    previous = signal.signal(signal.SIGTERM, interrupt) if manages_signals else None
+    try:
+        yield
+    finally:
+        if manages_signals:
+            signal.signal(signal.SIGTERM, previous)
+
+
+@contextmanager
+def cancellation(child):
+    try:
+        with interrupt_on_term():
+            yield
+    except BaseException:
+        try:
+            os.killpg(child.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        try:
+            child.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
+        try:
+            os.killpg(child.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        raise
+
+
+def gpu_lock(gpu):
+    if gpu is None:
+        return nullcontext()
+    uuid = gpu_query("uuid", gpu)[0][0]
+    root = Path("/tmp") / f"protocall-{os.getuid()}" / uuid
+    root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    return run_lock(root)
+
+
+def execute(request, directory, interpreter, gpu, cache, temporary_cache, *, worker_module,
+            run_root, context, log_path, stop=None):
+    directory.mkdir(parents=True, exist_ok=True)
+    stats = {"status": "failed", "peak_rss_bytes": 0, "peak_process_vram_mib": None,
+             "sampling_seconds": request["config"]["resources"]["sample_interval_seconds"]}
+    started = perf_counter()
+    candidate = directory / f".result-{new_id()}.json"
+    output = directory / "result.json"
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with gpu_lock(gpu), TemporaryDirectory(prefix="protocall-model-", dir=cache) as temporary:
+            stats["preflight"] = preflight(request, gpu, directory, cache)
+            event(run_root, context, "preflight_passed", resources=stats["preflight"])
+            env = os.environ.copy()
+            env["CUDA_VISIBLE_DEVICES"] = stats["preflight"].get("gpu", {}).get("uuid", "")
+            env["HF_HUB_OFFLINE"] = "0" if request["allow_download"] else "1"
+            env["HF_HUB_DISABLE_TELEMETRY"] = "1"
+            env["PYTHONUNBUFFERED"] = "1"
+            env["HF_HUB_CACHE"] = temporary if temporary_cache else str(cache)
+            if temporary_cache:
+                env["HF_XET_CACHE"] = str(Path(temporary) / "xet")
+                env["HF_MODULES_CACHE"] = str(Path(temporary) / "modules")
+            request_path = directory / "request.json"
+            write(request_path, {**request, "log_root": str(run_root), "log_context": context})
+            command = [str(interpreter), "-m", worker_module, str(request_path), str(candidate)]
+            with log_path.open("ab") as log:
+                with subprocess.Popen(command, env=env, stdout=log, stderr=subprocess.STDOUT,
+                                      start_new_session=True) as child, cancellation(child):
+                    event(run_root, context, "worker_started", pid=child.pid)
+                    while child.poll() is None:
+                        if stop is not None and stop.is_set():
+                            raise InterruptedError("Параллельная ветка отменена")
+                        observe(child, gpu, stats)
+                        try:
+                            child.wait(timeout=stats["sampling_seconds"])
+                        except subprocess.TimeoutExpired:
+                            continue
+            event(run_root, context, "worker_exited", returncode=child.returncode)
+            if child.returncode == 42:
+                raise InsufficientResources(f"Этап остановился с кодом {child.returncode}. См. {log_path}")
+            if child.returncode or not candidate.is_file():
+                raise RuntimeError(f"Этап завершился с кодом {child.returncode}. См. {log_path}")
+            result = validate_result(read(candidate), request["stage"])
+            verify_stage_coverage(result, request)
+            stage_files(candidate, request["stage"], result)
+            event(run_root, context, "worker_timing", timing=result["timing"])
+            candidate.replace(output)
+        stats["status"] = "completed"
+    except InsufficientResources as error:
+        stats.update(status="stopped_insufficient_resources", error=str(error))
+        event(run_root, context, "stage_stopped", level="ERROR", reason=error.reason,
+              duration_s=perf_counter() - started, **error.details)
+        raise
+    except BaseException as error:
+        stats["error_type"] = type(error).__name__
+        raise
+    finally:
+        candidate.unlink(missing_ok=True)
+        stats["wall_seconds"] = perf_counter() - started
+        write(directory / "performance.json", stats)
+        write(log_path.with_suffix(".performance.json"), stats)
+    return output

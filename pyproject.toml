@@ -12,12 +12,9 @@ dependencies = [
     "av>=14",
     "numpy>=2",
     "soundfile>=0.13",
-    "silero-vad>=6",
+    "silero-vad>=6.3,<7",
     "torch>=2.5",
-    "torchaudio>=2.5",
     "python-dotenv>=1",
-    "huggingface-hub>=0.28",
-    "pandas>=3.1.1",
 ]
 
 [project.scripts]
@@ -31,7 +28,22 @@ build-backend = "uv_build"
 module-root = "source"
 module-name = "proto_call"
 
+[tool.uv.sources]
+# Корневая сегментация запускает Silero на CPU.
+torch = { index = "pytorch-cpu", marker = "platform_machine == 'x86_64' or platform_machine == 'AMD64'" }
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
 [dependency-groups]
+eda = [
+    "jupyterlab>=4,<5",
+    "matplotlib>=3.10,<4",
+    "pandas>=3.1.1",
+    "scipy>=1.15,<2",
+]
 evaluation = [
     "rapidfuzz>=3.9",
     "scipy>=1.15",

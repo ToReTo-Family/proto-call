@@ -1,5 +1,6 @@
 """Редакционные ошибки и сопоставление текстовых потоков целого совещания."""
 from collections import Counter, defaultdict
+from bisect import bisect_right
 from dataclasses import dataclass
 import re
 
@@ -21,15 +22,22 @@ class Word:
     end: float
 
 
-def streams(regions, replacements):
+def streams(regions, replacements, coverage=None):
     """Равные доли длительности реплики; однословный вход сохраняет границы слова."""
     result = defaultdict(list)
+    starts = [span[0] for span in coverage] if coverage is not None else []
     for region in sorted(regions, key=lambda r: r.span):
         tokens = words(region.text, replacements)
         start, end = region.span
         for i, token in enumerate(tokens):
             width = (end - start) / len(tokens)
-            result[region.speaker].append(Word(token, start + i * width, start + (i + 1) * width))
+            word = Word(token, start + i * width, start + (i + 1) * width)
+            if coverage is not None:
+                center = (word.start + word.end) / 2
+                index = bisect_right(starts, center) - 1
+                if index < 0 or center >= coverage[index][1]:
+                    continue
+            result[region.speaker].append(word)
     return dict(result)
 
 

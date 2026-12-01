@@ -1,11 +1,12 @@
 """Преобразование снимка ручной разметки Label Studio в формат ProtoCall."""
 import sys
-from itertools import combinations
+from collections import defaultdict
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from urllib.parse import parse_qs, urlsplit
 
 from .core import read_json, write_json
+from ..shared.overlap import overlap_pairs, voice_key
 
 SPEECH = {"speech", "unintelligible"}
 SPEAKERS = {f"spk_{number:02d}" for number in range(1, 21)} | {"unknown"}
@@ -49,8 +50,10 @@ def read_regions(annotation, chunk):
             raise ValueError(f"{rid}: неизвестный тип {kind}")
         if (kind in SPEECH and speaker not in SPEAKERS) or (kind not in SPEECH and speaker is not None):
             raise ValueError(f"{rid}: недопустимый спикер {speaker} для {kind}")
-        if (kind == "speech") != bool(transcript):
-            raise ValueError(f"{rid}: текст требуется только для speech")
+        if kind == "speech" and not transcript:
+            raise ValueError(f"{rid} ({start:.3f}–{end:.3f} с): у speech отсутствует транскрипция")
+        if kind != "speech" and transcript:
+            raise ValueError(f"{rid} ({start:.3f}–{end:.3f} с): у {kind} транскрипция должна быть пустой")
         if "speaker_labels" in fields:
             color = single(fields["speaker_labels"]["labels"])
             if color != speaker:
@@ -59,16 +62,16 @@ def read_regions(annotation, chunk):
                              speaker_id=speaker, transcript=transcript, is_overlap=False))
 
     rate = chunk["sample_rate"]
-    for left, right in combinations((s for s in segments if s["segment_type"] in SPEECH), 2):
-        start = round(max(left["start_sec"], right["start_sec"]) * rate)
-        end = round(min(left["end_sec"], right["end_sec"]) * rate)
-        if (end - start) * 1000 <= OVERLAP_MS * rate:
-            continue
-        if left["speaker_id"] == right["speaker_id"] != "unknown":
-            print(f"{chunk['chunk_id']}: пересечение регионов одного спикера "
-                  f"{left['region_id']} и {right['region_id']}", file=sys.stderr)
-            continue
-        left["is_overlap"] = right["is_overlap"] = True
+    keyed = [(s, voice_key(s["speaker_id"], s["region_id"]),
+              round(s["start_sec"] * rate), round(s["end_sec"] * rate))
+             for s in segments if s["segment_type"] in SPEECH]
+    overlaps = defaultdict(list)
+    items = ((key, start, end) for _, key, start, end in keyed)
+    for left, right, start, end in overlap_pairs(items, rate, OVERLAP_MS):
+        overlaps[left].append((start, end))
+        overlaps[right].append((start, end))
+    for segment, key, start, end in keyed:
+        segment["is_overlap"] = any(max(start, a) < min(end, b) for a, b in overlaps[key])
     return status, sorted(segments, key=lambda s: (s["start_sec"], s["end_sec"], s["region_id"]))
 
 
@@ -110,9 +113,13 @@ def convert(args):
                            start_sample=chunk["start_sample"], end_sample=chunk["end_sample"],
                            annotation_status=status, label_studio_task_id=task["id"],
                            label_studio_annotation_id=annotation["id"], segments=segments))
+        if "chunk_sha256" in chunk:
+            output[-1]["chunk_sha256"] = chunk["chunk_sha256"]
     output.sort(key=lambda c: c["start_sample"])
     result = dict(schema_version="2.0", recording_id=recording, sample_rate_hz=rate,
                   overlap_threshold_ms=OVERLAP_MS, chunks=output)
+    if "audio_sha256" in manifest:
+        result.update(audio_sha256=manifest["audio_sha256"], audio_samples=manifest["audio_samples"])
     destination = Path(args.output)
     if destination.resolve() in {Path(args.input).resolve(), Path(args.manifest).resolve()}:
         raise ValueError("Для результата нужен отдельный файл")

@@ -12,6 +12,7 @@ def prepare(args):
     import soundfile as sf
     import torch
     from silero_vad import load_silero_vad, get_speech_timestamps
+    from ..shared.experiment.artifacts import digest as file_digest
 
     source = Path(args.input).resolve()
     root = Path(args.output).resolve()
@@ -67,10 +68,13 @@ def prepare(args):
                  "audio_path": relative, "sample_rate": sample_rate, "channels": 1,
                  "source_time_start": start / sample_rate, "source_time_end": end / sample_rate,
                  "duration_seconds": (end - start) / sample_rate, "start_sample": start, "end_sample": end,
+                 "chunk_sha256": file_digest(root / "chunks" / f"{chunk_id}.wav"),
                  "cut_reason": reason, "annotation_status": "unannotated", "segments": []}
         chunks.append(chunk)
         tasks.append({"data": {**{k: v for k, v in chunk.items() if k != "segments"},
                                "audio": "/data/local-files/?d=" + quote(relative, safe="/")}})
-    write_json(root / "manifest.json", {"schema_version": "1.0", "recording_id": recording_id, "chunks": chunks})
+    write_json(root / "manifest.json", {"schema_version": "1.0", "recording_id": recording_id,
+                                       "audio_sha256": file_digest(mono_path), "audio_samples": len(audio),
+                                       "chunks": chunks})
     write_json(root / "tasks.json", tasks)
     print(f"Готово: {len(chunks)} фрагментов; импортируйте {root / 'tasks.json'}")

@@ -4,8 +4,8 @@ from collections import defaultdict
 import numpy as np
 from scipy.optimize import linear_sum_assignment
 
-from .timeline import fraction, inside, intersection
-from .transcription import words
+from .timeline import fraction, inside
+from .transcription import streams, words
 
 
 def boundaries(reference, prediction, mapping, rate, replacements):
@@ -50,13 +50,9 @@ def episode_scores(episodes, prediction, mapping, coverage, replacements):
         if len(expected) < 2 or not all(expected.values()) or "unknown" in expected:
             raise ValueError("Эпизоду нужны проверенные слова как минимум двух известных голосов")
         actual = defaultdict(list)
-        for region in sorted(prediction, key=lambda r: r.span):
-            if not intersection([span], [region.span]):
-                continue
-            if not inside(region.span, [span]):
-                raise ValueError(f"Для границы эпизода {span} нужны более точные таймкоды слов")
-            # Лишний голос должен учитываться даже без соответствующего спикера эталона.
-            actual[mapping.get(region.speaker)].extend(words(region.text, replacements))
+        for speaker, tokens in streams(prediction, replacements, [span]).items():
+            # Лишний голос учитывается даже без соответствующего спикера эталона.
+            actual[mapping.get(speaker)].extend(token.text for token in tokens)
         outcomes.append({"interval_samples": span, "success": actual == expected})
     success = sum(item["success"] for item in outcomes)
     return {"successful": success, "eligible": len(outcomes),

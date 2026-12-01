@@ -6,7 +6,9 @@ import os
 from pathlib import Path
 from time import perf_counter
 
-from .artifacts import read, write
+from ...shared.experiment.artifacts import read, write
+from ...shared.experiment.audio import read_audio
+from ...shared.experiment.blocks import block_result, progress
 
 
 def snapshot(model, allow_download):
@@ -29,15 +31,6 @@ def load_asr(path, threads):
         "automatic-speech-recognition", model=str(path), device=0,
         torch_dtype=torch.float16, model_kwargs={"use_safetensors": True},
     )
-
-
-def read_audio(path):
-    import soundfile as sf
-
-    audio, rate = sf.read(path, dtype="float32")
-    if audio.ndim != 1 or rate != 16000 or not len(audio):
-        raise ValueError(f"Ожидается непустой моно WAV 16 кГц: {path}")
-    return audio
 
 
 def transcribe(asr, audio, config, *, timestamps):
@@ -63,10 +56,10 @@ def recognize(asr, audio, config):
             if end <= start:
                 raise ValueError(f"Whisper вернул текст без положительного интервала: {start}, {end}")
             segments.append({"start": start, "end": end, "text": text})
-    return {"native": result, "segments": segments}
+    return {"native": result, "segments": segments, "audio_samples": len(audio)}
 
 
-def align(audio, segments, weights, threads):
+def align(audio, segments, weights, threads, request):
     import torch
     from whisperx.alignment import align as whisperx_align, load_align_model
 
@@ -75,12 +68,14 @@ def align(audio, segments, weights, threads):
     model, metadata = load_align_model("ru", "cuda", model_name=str(weights))
     load_seconds = perf_counter() - started
     aligned_words = []
-    for segment in segments:
-        aligned = whisperx_align(
-            [segment], model, metadata, audio, "cuda", interpolate_method="ignore",
+    for index, segment in enumerate(segments, 1):
+        words = block_result(
+            request, f"segment_{index:05d}", segment,
+            lambda: whisperx_align(
+                [segment], model, metadata, audio, "cuda", interpolate_method="ignore",
+            )["word_segments"],
         )
         tokens = segment["text"].split()
-        words = aligned["word_segments"]
         complete = tokens == [word["word"] for word in words] and all(
             word.get("start") is not None and word.get("end") is not None
             and math.isfinite(word["start"]) and math.isfinite(word["end"])
@@ -145,20 +140,25 @@ def main():
     stage, config = request["stage"], request["config"]
     model_stage = "asr" if stage == "clips" else stage
     started = perf_counter()
+    progress(request, "model_snapshot_started", model=config["models"][model_stage]["repo"])
     weights = snapshot(config["models"][model_stage], request["allow_download"])
+    if weights.name != config["models"][model_stage]["revision"]:
+        raise ValueError(f"{model_stage}: кеш вернул другую ревизию модели")
     snapshot_seconds = perf_counter() - started
     started = perf_counter()
+    progress(request, "model_loading")
     threads = config["resources"]["cpu_threads"]
     if stage in {"asr", "clips"}:
         asr = load_asr(weights, threads)
         load_seconds = perf_counter() - started
+        progress(request, "processing_started", load_seconds=load_seconds)
         if stage == "asr":
             result = recognize(asr, read_audio(request["audio"]), config["asr"])
         else:
             result = transcribe_clips(asr, request, config["asr"])
     elif stage == "alignment":
         result, load_seconds = align(read_audio(request["audio"]), read(request["asr"])["segments"],
-                                     weights, threads)
+                                     weights, threads, request)
     else:
         result, load_seconds = diarize(read_audio(request["audio"]), weights, threads)
     result["model"] = {"repo": config["models"][model_stage]["repo"], "revision": weights.name}

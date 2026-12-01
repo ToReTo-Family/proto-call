@@ -1,0 +1,27 @@
+[models.asr]
+repo = "nvidia/parakeet-tdt-0.6b-v3"
+revision = "main"
+
+[models.diarization]
+repo = "nvidia/Nemotron-3-Diarization"
+revision = "main"
+
+[asr]
+core_seconds = 24
+context_seconds = 3
+
+[diarization]
+streaming_mode = "low_latency"
+threshold = 0.5
+
+[attribution]
+max_gap_seconds = 0.8
+ambiguity_seconds = 0.02
+
+[resources]
+asr_free_gpu_gib = 8
+diarization_free_gpu_gib = 6
+free_ram_gib = 8
+free_disk_gib = 8
+sample_interval_seconds = 1.0
+cpu_threads = 4

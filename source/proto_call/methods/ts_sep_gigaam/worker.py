@@ -1,0 +1,30 @@
+"""Точка входа CPU-извлечения векторов и GPU-разделения."""
+import argparse
+import os
+from pathlib import Path
+import sys
+
+from ...shared.experiment.artifacts import read, write
+from .embeddings import extract
+from .separation import separate
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("request", type=Path)
+    parser.add_argument("output", type=Path)
+    args = parser.parse_args()
+    request = read(args.request)
+    try:
+        stages = {"speaker_embeddings": extract, "separation": separate}
+        write(args.output, stages[request["stage"]](request, args.output))
+    except Exception as error:
+        message = str(error)
+        if token := os.getenv("HF_TOKEN"):
+            message = message.replace(token, "[HF_TOKEN]")
+        print(f"{type(error).__name__}: {message}", file=sys.stderr)
+        raise SystemExit(42 if "out of memory" in message.lower() else 1) from None
+
+
+if __name__ == "__main__":
+    main()

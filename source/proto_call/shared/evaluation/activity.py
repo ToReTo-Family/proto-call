@@ -3,6 +3,7 @@ from collections import Counter, defaultdict
 
 import numpy as np
 from scipy.optimize import linear_sum_assignment
+from ..overlap import overlap_pairs, voice_key
 
 from .timeline import fraction, intersection, length, union
 
@@ -21,20 +22,8 @@ def detection(reference, prediction, coverage, rate):
 
 
 def overlaps(regions, rate, threshold_ms=200):
-    regions = sorted(regions, key=lambda r: r.span)
-    result = []
-    for i, left in enumerate(regions):
-        for j in range(i + 1, len(regions)):
-            right = regions[j]
-            start = right.span[0]
-            if start >= left.span[1]:
-                break
-            if left.speaker == right.speaker and left.speaker not in (None, "unknown"):
-                continue
-            end = min(left.span[1], right.span[1])
-            if (end - start) * 1000 > threshold_ms * rate:
-                result.append((start, end))
-    return union(result)
+    items = ((voice_key(r.speaker, r.key), *r.span) for r in regions)
+    return union((start, end) for _, _, start, end in overlap_pairs(items, rate, threshold_ms))
 
 
 def activity_intervals(reference, prediction, coverage):

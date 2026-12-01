@@ -1,0 +1,41 @@
+[models.diarization]
+repo = "pyannote/speaker-diarization-community-1"
+revision = "main"
+config_file = "config.yaml"
+
+[models.separation]
+repo = "boeddeker/tssep_77_62000"
+revision = "3a11eead60921ebe6d1d7e52d99413da44466d52"
+
+[models.asr]
+repo = "ai-sage/GigaAM-v4"
+revision = "9fe3ebf50c9e0cce5eed60d546938632238b6a96"
+
+[embeddings]
+min_segment_seconds = 0.3
+min_total_seconds = 2.0
+max_total_seconds = 75.0
+
+[separation]
+window_seconds = 30
+context_seconds = 2
+min_window_seconds = 4
+activity_threshold = 0.3
+median_frames = 21
+min_activity_seconds = 0.12
+seed = 0
+
+[asr]
+language = "ru"
+text_head = "raw"
+max_fragment_seconds = 24
+fp16_encoder = true
+compare_mixture = true
+
+[resources]
+separation_free_gpu_gib = 6
+asr_free_gpu_gib = 6
+free_ram_gib = 8
+free_disk_gib = 8
+sample_interval_seconds = 1.0
+cpu_threads = 4

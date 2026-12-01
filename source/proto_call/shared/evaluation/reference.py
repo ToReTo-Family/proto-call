@@ -33,12 +33,23 @@ def load_reference(data, statuses):
     if data["schema_version"] != "2.0":
         raise ValueError("Требуется ручная разметка ProtoCall 2.0")
     rate = data["sample_rate_hz"]
+    if type(rate) is not int or rate <= 0:
+        raise ValueError("Частота эталона должна быть положительным целым числом")
     regions, coverage, selected, audio = [], [], [], {}
-    for chunk in data["chunks"]:
+    seen = set()
+    previous_end = 0
+    for chunk in sorted(data["chunks"], key=lambda item: item["start_sample"]):
         if chunk["annotation_status"] not in statuses:
             continue
         cid = chunk["chunk_id"]
         offset = chunk["start_sample"]
+        end = chunk["end_sample"]
+        if cid in seen or type(offset) is not int or type(end) is not int or not previous_end <= offset < end:
+            raise ValueError(f"{cid}: повторный ID или некорректные границы чанка")
+        if "audio_samples" in data and end > data["audio_samples"]:
+            raise ValueError(f"{cid}: чанк выходит за границы записи")
+        seen.add(cid)
+        previous_end = end
         selected.append(cid)
         if chunk["annotation_status"] == "reviewed":
             coverage.append((offset, chunk["end_sample"]))
@@ -47,6 +58,8 @@ def load_reference(data, statuses):
             if span[1] > chunk["end_sample"]:
                 raise ValueError(f"Регион за концом {cid}")
             key = f"{cid}/{item['region_id']}"
+            if key in audio:
+                raise ValueError(f"Повторный ID региона {key}")
             regions.append(Region(key, span, item["speaker_id"], item["segment_type"], item["transcript"] or ""))
             audio[key] = (chunk["audio_path"], span[0] - offset, span[1] - offset)
             if chunk["annotation_status"] == "draft":

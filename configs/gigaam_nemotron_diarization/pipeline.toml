@@ -1,0 +1,26 @@
+[models.diarization]
+repo = "nvidia/Nemotron-3-Diarization"
+revision = "main"
+
+[models.asr]
+repo = "ai-sage/GigaAM-v4"
+# Закреплённая ревизия ветки rnnt с модельным Python-кодом.
+revision = "9fe3ebf50c9e0cce5eed60d546938632238b6a96"
+
+[diarization]
+streaming_mode = "low_latency"
+threshold = 0.5
+
+[asr]
+language = "ru"
+text_head = "raw"
+max_fragment_seconds = 24
+fp16_encoder = true
+
+[resources]
+asr_free_gpu_gib = 6
+diarization_free_gpu_gib = 6
+free_ram_gib = 8
+free_disk_gib = 8
+sample_interval_seconds = 1.0
+cpu_threads = 4

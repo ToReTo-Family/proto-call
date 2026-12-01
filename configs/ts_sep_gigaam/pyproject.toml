@@ -1,0 +1,40 @@
+[project]
+name = "protocall-ts-sep-cu124"
+version = "0.1.0"
+requires-python = ">=3.11,<3.12"
+dependencies = [
+    "torch==2.6.0",
+    "torchaudio==2.6.0",
+    "torchvision==0.21.0",
+    "numpy>=1.26,<2",
+    "scipy>=1.11,<1.15",
+    "rapidfuzz>=3.9,<4",
+    "einops==0.8.0",
+    "paderbox==0.0.8",
+    "padertorch==0.0.1",
+    "lazy-dataset==0.0.14",
+    "sacred==0.8.4",
+    "tensorboardX>=2.6,<3",
+    "nara-wpe>=0.0.11,<1",
+    "ci-sdr==0.0.2",
+    "pb-bss",
+    "kaldiio>=2.18,<3",
+    "soundfile>=0.13.1,<1",
+    "huggingface-hub>=0.34,<1",
+    "pyyaml>=6,<7",
+]
+
+[tool.uv]
+package = false
+environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'"]
+
+[tool.uv.sources]
+torch = { index = "cu124" }
+torchaudio = { index = "cu124" }
+torchvision = { index = "cu124" }
+pb-bss = { git = "https://github.com/fgnt/pb_bss.git", rev = "99eb6c8" }
+
+[[tool.uv.index]]
+name = "cu124"
+url = "https://download.pytorch.org/whl/cu124"
+explicit = true
