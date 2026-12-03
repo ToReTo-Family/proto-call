@@ -9,8 +9,8 @@ from ...models.gigaam import MAX_SAMPLES, RATE
 from ...shared.evaluation.timeline import intersection, union
 from ...shared.experiment.artifacts import digest, read, stage_files
 from ...shared.experiment.blocks import block_result, progress
-from .external import RECIPE_REVISION, TSSEP_REVISION, directory
-from .plan import SPEAKER_SLOTS, initial_tracks, samples, windows
+from .dependencies import RECIPE_REVISION, TSSEP_REVISION, directory
+from .segmentation import SPEAKER_SLOTS, initial_tracks, samples, windows
 
 MODEL = {"repo": "boeddeker/tssep_77_62000", "revision": "3a11eead60921ebe6d1d7e52d99413da44466d52"}
 CHECKPOINT_SHA256 = "db71860ba6b38895bf1af117e24d23eb502b1fbfd3443f752040b084932aa32b"

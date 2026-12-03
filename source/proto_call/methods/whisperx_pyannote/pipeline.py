@@ -1,11 +1,10 @@
-"""Orchestration for the WhisperX baseline."""
+"""Задаёт порядок стадий и окружения для запуска метода."""
 from pathlib import Path
+from ...shared.experiment.pipeline import run as run_experiment
+from . import METHOD
+from ...models import pyannote_diarization
+from .prediction import make_prediction
 
-from ...shared.experiment.artifacts import read, write
-from ...shared.experiment.pipeline import checkpoint, run as run_experiment
-from .attribution import attribute
-
-METHOD = "whisperx_pyannote"
 
 
 def run(args):
@@ -14,14 +13,5 @@ def run(args):
         worker_module=f"{__package__}.worker", make_prediction=make_prediction,
         code_root=Path(__file__).parent.resolve(), cpu_diarization=True,
         diarization_config_file="config.yaml",
+        extra_code_paths=(Path(pyannote_diarization.__file__).resolve(),),
     )
-
-
-def make_prediction(root, recording, config):
-    words = read(checkpoint(root, "alignment"))["words"]
-    diarization = read(checkpoint(root, "diarization"))
-    assigned, utterances = attribute(words, diarization["exclusive"], config["attribution"]["max_gap_seconds"])
-    write(checkpoint(root, "attribution"), {
-        "recording_id": recording, "method": METHOD,
-        "diarization": diarization["regular"], "words": assigned, "utterances": utterances,
-    })

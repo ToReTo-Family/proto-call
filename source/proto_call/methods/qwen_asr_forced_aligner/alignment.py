@@ -1,29 +1,13 @@
-"""Рабочие блоки ASR и перенос таймкодов на шкалу встречи."""
-from math import isfinite
+"""Выравнивает слова Qwen и переносит их на шкалу встречи."""
 import re
+from math import isfinite
 
-RATE = 16000
-MAX_ALIGN_SAMPLES = 300 * RATE
-
-
-def block_plan(sample_count, settings):
-    step = round(settings["core_seconds"] * RATE)
-    context = round(settings["context_seconds"] * RATE)
-    if step <= 0 or context < 0 or step + 2 * context > MAX_ALIGN_SAMPLES:
-        raise ValueError("Блок с контекстом должен иметь длину от одного отсчёта до 300 секунд")
-    for start in range(0, sample_count, step):
-        end = min(start + step, sample_count)
-        yield {
-            "block_id": f"block_{start // step + 1:05d}",
-            "core_start_sample": start, "core_end_sample": end,
-            "input_start_sample": max(0, start - context),
-            "input_end_sample": min(sample_count, end + context),
-        }
+from ...shared.experiment.blocks import block_result
+from .segmentation import RATE, interval_audio
 
 
 def text_tokens(text):
     return re.findall(r"[^\W_]+(?:[-'][^\W_]+)*", text.lower().replace("ё", "е"))
-
 
 def aligned_words(block, items):
     """None означает, что пословный результат не покрывает распознанный текст."""
@@ -54,3 +38,23 @@ def aligned_words(block, items):
             block["core_end_sample"] == block["input_end_sample"]):
         return None
     return result
+
+
+def align(aligner, path, sample_count, asr_result, language, request):
+    if sample_count != asr_result["audio_samples"]:
+        raise ValueError("Длина входного WAV отличается от этапа ASR")
+    blocks = []
+    for block in asr_result["blocks"]:
+        result = {**block, "native_words": [], "words": [], "alignment_complete": True}
+        if text_tokens(block["text"]):
+            def align_block():
+                items = aligner.align(
+                    audio=(interval_audio(path, block), RATE), text=block["text"], language=language,
+                )[0]
+                return [{"text": item.text, "start_sec": float(item.start_time),
+                         "end_sec": float(item.end_time)} for item in items]
+            native = block_result(request, block["block_id"], block, align_block)
+            words = aligned_words(block, native)
+            result.update(native_words=native, words=words or [], alignment_complete=words is not None)
+        blocks.append(result)
+    return {"blocks": blocks}

@@ -252,8 +252,8 @@ def run(args, *, method, stages, worker_module, make_prediction, code_root,
                         key = {"audio_sha256": fingerprint["audio_sha256"],
                                "model": config["models"][stage], "settings": config.get(stage, {}),
                                "worker_sha256": digest(worker_file),
-                               "adapter_sha256": digest(code_root.parents[1] / "models/nemotron_diarization.py")
-                               if not cpu_stage else None,
+                               "adapter_sha256": digest(code_root.parents[1] / "models" / (
+                                   "pyannote_diarization.py" if cpu_stage else "nemotron_diarization.py")),
                                "runtime": fingerprint["runtime"]["diarization"],
                                "cpu_threads": config["resources"]["cpu_threads"]}
                         metadata["reuse_key"] = key

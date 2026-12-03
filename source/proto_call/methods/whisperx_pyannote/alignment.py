@@ -1,0 +1,156 @@
+"""Выравнивает слова WhisperX и повторяет обработку проблемных окон."""
+import gc
+from pathlib import Path
+from time import perf_counter
+
+from ...shared.experiment.artifacts import read, write
+from ...shared.experiment.blocks import block_result, progress
+from .asr import decode_windows, load_asr
+from .model_snapshot import snapshot
+from .segmentation import RATE, retry_window, samples_for
+from .timestamps import diagnostic, finite, json_native, segments
+
+
+def verified_words(result, text, duration):
+    words = result.get("word_segments", [])
+    if not isinstance(words, list) or text.split() != [w.get("word") for w in words]:
+        return "word_text_mismatch"
+    previous = 0
+    for w in words:
+        a, b = w.get("start"), w.get("end")
+        if (not finite(a) or not finite(b) or not 0 <= a < b <= duration or a < previous
+                or round(a * RATE) >= round(b * RATE)):
+            return "invalid_word_time"
+        previous = a
+    return None
+
+def align_window(window, native, audio, align, request, phase):
+    duration = len(audio) / RATE
+    rows, issues = segments(native, duration)
+    text = native["text"].strip() or " ".join(c["text"].strip() for c in native.get("chunks", [])).strip()
+    if issues:
+        diagnostic(request, window, phase + "_invalid_segments", reason=issues[0]["reason"], issues=issues, native=native)
+    if not text:
+        return {"words": [], "status": "empty", "issues": issues}
+    attempts = [] if issues else [("native", rows)]
+    attempts.append(("whole_window", [dict(start=0.0, end=duration, text=text)]))
+    for mode, spans in attempts:
+        try:
+            aligned = align(spans, audio)
+            reason = verified_words(aligned, text, duration)
+        except (ValueError, IndexError) as error:
+            aligned, reason = {}, f"{type(error).__name__}: {error}"
+        if reason:
+            issues.append(dict(reason=reason, mode=mode))
+            diagnostic(request, window, phase + "_" + mode + "_failed", reason=reason, native=native,
+                       alignment=json_native(aligned))
+            continue
+        words = []
+        tokens = [w["word"].casefold() for w in aligned["word_segments"]]
+        for i, w in enumerate(aligned["word_segments"]):
+            a = window["input_start_sample"] + round(w["start"] * RATE)
+            b = window["input_start_sample"] + round(w["end"] * RATE)
+            if 2 * window["core_start_sample"] <= a+b < 2 * window["core_end_sample"]:
+                words.append(dict(start_sec=a/RATE, end_sec=b/RATE, transcript=w["word"],
+                                  time_source="whisperx", block_id=window["block_id"],
+                                  context=[tokens[i-1] if i else "", tokens[i+1] if i+1 < len(tokens) else ""]))
+        if issues and not words:
+            issues.append(dict(reason="no_verified_core_words", mode=mode))
+            diagnostic(request, window, phase + "_context_only", reason="no_verified_core_words",
+                       native=native, alignment=json_native(aligned))
+            return dict(words=[], status="failed", issues=issues)
+        return dict(words=words, status=mode, issues=issues)
+    return dict(words=[], status="failed", issues=issues)
+
+
+def alignment_pass(windows, weights, threads, request, phase):
+    import torch
+    from whisperx.alignment import align as whisperx_align, load_align_model  # pyright: ignore[reportMissingImports]
+
+    torch.set_num_threads(threads)
+    started = perf_counter()
+    model, metadata = load_align_model("ru", "cuda", model_name=str(weights))
+    load_seconds = perf_counter() - started
+
+    def align(spans, audio):
+        return whisperx_align(spans, model, metadata, audio, "cuda", interpolate_method="ignore")
+
+    results = {}
+    for entry in windows:
+        window = {k: v for k, v in entry.items() if k != "native"}
+        results[window["block_id"]] = block_result(
+            request, phase + "_" + window["block_id"], entry,
+            lambda: align_window(window, entry["native"], samples_for(request, window), align, request, phase))
+    torch.cuda.synchronize()
+    return results, load_seconds
+
+def align_recording(weights, threads, request):
+    import torch
+
+    windows = read(request["asr"])["windows"]
+    results, load_seconds = alignment_pass(windows, weights, threads, request, "first")
+    problems = [w for w in windows if results[w["block_id"]]["issues"]]
+    pending = [w for w in problems if results[w["block_id"]]["status"] == "failed"]
+    retry_ids = {w["block_id"] for w in pending}
+    if pending:
+        gc.collect()
+        torch.cuda.empty_cache()
+        retry = []
+        for entry in pending:
+            window = {k: v for k, v in entry.items() if k != "native"}
+            shifted = retry_window(window, request["audio_samples"])
+            diagnostic(request, window, "retry_scheduled", reason="alignment_failed", retry=shifted)
+            retry.append(shifted)
+        asr_weights = snapshot(request["config"]["models"]["asr"], request["allow_download"])
+        started = perf_counter()
+        asr = load_asr(asr_weights, threads)
+        load_seconds += perf_counter() - started
+        decoded = decode_windows(asr, request, retry, "retry_asr")
+        del asr
+        gc.collect()
+        torch.cuda.empty_cache()
+        retried, reload_seconds = alignment_pass(decoded, weights, threads, request, "retry_alignment")
+        load_seconds += reload_seconds
+        for entry in decoded:
+            key = entry["block_id"]
+            result = retried[key]
+            if not result["words"]:
+                result["status"] = "unresolved"
+                diagnostic(request, {k: v for k, v in entry.items() if k != "native"}, "unresolved",
+                           reason="retry_without_verified_core_words", native=entry["native"], issues=result["issues"])
+            results[key] = result
+
+    gaps, words = [], []
+    for entry in windows:
+        key = entry["block_id"]
+        result = results[key]
+        if result["status"] == "unresolved":
+            gaps.append(dict(block_id=key, start_sec=entry["core_start_sample"]/RATE,
+                             end_sec=entry["core_end_sample"]/RATE))
+        elif result["issues"] or key in retry_ids:
+            progress(request, "window_recovered", block_id=key, mode=result["status"],
+                     after_retry=key in retry_ids, core_start_sample=entry["core_start_sample"],
+                     core_end_sample=entry["core_end_sample"])
+        for word in result["words"]:
+            if words and seam_duplicate(words[-1], word):
+                progress(request, "boundary_duplicate", block_id=key, start_sec=word["start_sec"],
+                         end_sec=word["end_sec"], transcript=word["transcript"])
+                continue
+            words.append(word)
+    summary = dict(problem_windows=len(problems), retry_windows=len(pending),
+                   recovered_windows=len(problems)-len(gaps), unresolved=gaps,
+                   unresolved_seconds=sum(g["end_sec"]-g["start_sec"] for g in gaps))
+    write(Path(request["log_root"]) / "logs/asr_diagnostics/summary.json", summary)
+    progress(request, "alignment_summary", **summary)
+    if not words:
+        raise ValueError("Нет подтверждённых слов встречи. См. logs/asr_diagnostics/summary.json")
+    for word in words:
+        word.pop("context")
+    return {"words": words, "asr_quality": summary}, load_seconds
+
+def seam_duplicate(left, right):
+    if left["block_id"] == right["block_id"] or left["transcript"].casefold() != right["transcript"].casefold():
+        return False
+    overlap = min(left["end_sec"], right["end_sec"]) - max(left["start_sec"], right["start_sec"])
+    longest = max(w["end_sec"] - w["start_sec"] for w in (left, right))
+    return overlap > longest / 2 and any(a and a == b for a, b in zip(left["context"], right["context"]))

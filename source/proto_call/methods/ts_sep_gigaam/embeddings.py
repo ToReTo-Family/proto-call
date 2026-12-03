@@ -8,8 +8,8 @@ from time import perf_counter
 from ...models.gigaam import RATE
 from ...shared.experiment.artifacts import read, write
 from ...shared.experiment.blocks import progress
-from .external import directory, revision
-from .plan import enrollment_plan, initial_tracks
+from .dependencies import directory, revision
+from .segmentation import enrollment_plan, initial_tracks
 
 
 def kaldi_command(recipe, *arguments):

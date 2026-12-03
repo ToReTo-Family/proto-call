@@ -7,77 +7,8 @@ import sys
 from time import perf_counter
 
 from ...shared.experiment.artifacts import read, write
-from ...shared.experiment.blocks import block_result, progress
-from ...shared.experiment.audio import read_audio
-from .blocks import RATE, block_plan, normalize_segments
-
-
-def transcribe(model, processor, path, block, settings, artifact=None):
-    from scipy.signal import resample_poly
-    import torch
-
-    # Массив обходит встроенный загрузчик процессора. Частоту приводим сами.
-    torch.manual_seed((settings["seed"] + block["start_sample"]) % (2 ** 32))
-    audio = resample_poly(read_audio(path, block["start_sample"], block["end_sample"]), up=3, down=2)
-    inputs = processor.apply_transcription_request(audio=audio[None, :]).to(model.device, model.dtype)
-    with torch.inference_mode():
-        output = model.generate(
-            **inputs,
-            do_sample=False,
-            max_new_tokens=settings["max_new_tokens"],
-            return_dict_in_generate=False,
-        )
-    generated = output[:, inputs["input_ids"].shape[1]:].cpu()
-    raw = processor.decode(generated)[0]
-    result = {**block, "raw_response": raw, "generated_tokens": generated.shape[1]}
-    try:
-        if not generated.shape[1]:
-            raise ValueError("VibeVoice не сгенерировала ответ")
-        eos = model.generation_config.eos_token_id
-        eos_ids = eos if isinstance(eos, (tuple, list)) else (eos,)
-        if generated.shape[1] >= settings["max_new_tokens"] and generated[0, -1].item() not in eos_ids:
-            raise ValueError("Лимит токенов достигнут до конца ответа. Сократите длительность блока")
-        items = processor.decode(generated, return_format="parsed")[0]
-        result["utterances"] = normalize_segments(items, block, settings["time_tolerance_seconds"])
-    except (ValueError, TypeError, IndexError) as error:
-        if artifact is not None:
-            write(artifact, {**result, "error": str(error)})
-        raise ValueError(f"{block['block_id']}: {error}") from error
-    if artifact is not None:
-        write(artifact, result)
-    return {**block, "utterances": result["utterances"], "generated_tokens": result["generated_tokens"]}
-
-
-def recognize(model, processor, request, settings, directory):
-    import soundfile as sf
-
-    if request["stage"] == "clips":
-        texts = {}
-        # Для ASR на контрольных клипах не дублируем слова на стыках.
-        clip_settings = {**settings, "overlap_seconds": 0}
-        for clip in request["clips"]:
-            offset = clip["start_sample"]
-            parts = []
-            for block in block_plan(clip["end_sample"] - offset, clip_settings):
-                block["start_sample"] += offset
-                block["end_sample"] += offset
-                result = transcribe(model, processor, clip["audio_path"], block, settings)
-                parts.extend(row["transcript"] for row in result["utterances"])
-            texts[clip["key"]] = " ".join(parts)
-        return {"clip_asr": texts}
-
-    path = request["audio"]
-    metadata = sf.info(path)
-    if metadata.channels != 1 or metadata.samplerate != RATE or metadata.frames <= 0:
-        raise ValueError(f"Ожидается непустой моно WAV 16 кГц: {path}")
-    blocks = []
-    for block in block_plan(metadata.frames, settings):
-        artifact = directory / "blocks" / f"{block['block_id']}.json"
-        print(f"{block['block_id']}: {block['start_sample'] / RATE:.2f}–"
-              f"{block['end_sample'] / RATE:.2f} с", flush=True)
-        blocks.append(block_result(request, block["block_id"], block,
-                                   lambda: transcribe(model, processor, path, block, settings, artifact)))
-    return {"blocks": blocks, "audio_samples": metadata.frames}
+from ...shared.experiment.blocks import progress
+from .asr import recognize
 
 
 def run(request, directory):

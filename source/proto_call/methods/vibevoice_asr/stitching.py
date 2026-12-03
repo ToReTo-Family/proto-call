@@ -5,7 +5,7 @@ from math import isfinite
 import re
 
 from ...shared.evaluation.timeline import intersection, length
-from .blocks import RATE
+from .segmentation import RATE
 
 
 def speaker_spans(block, shared):
@@ -74,6 +74,13 @@ def remove_duplicates(previous, current, previous_ids, current_ids, selected, se
             a, b = tokens(left["transcript"]), tokens(right["transcript"])
             similarity = SequenceMatcher(None, a, b, autojunk=False).ratio() if a and b else 0
             if similarity >= settings["duplicate_text_similarity"]:
+                if a != b:
+                    old_key = (previous["block_id"], i)
+                    new_key = (current["block_id"], j)
+                    if old_key in selected and new_key in selected:
+                        selected[old_key]["boundary_text_conflict"] = True
+                        selected[new_key]["boundary_text_conflict"] = True
+                    continue
                 candidates.append((iou * similarity, i, j))
 
     used_left, used_right = set(), set()
@@ -136,4 +143,6 @@ def stitch(blocks, settings):
             "block_id": row["block_id"], "local_speaker": row["local_speaker"],
             "time_source": "vibevoice_utterance",
         })
+        if row.get("boundary_text_conflict"):
+            utterances[-1]["boundary_text_conflict"] = True
     return utterances, provenance, duplicates

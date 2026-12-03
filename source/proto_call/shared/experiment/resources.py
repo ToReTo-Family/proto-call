@@ -1,5 +1,6 @@
 """Предварительные проверки и наблюдение за процессом этапа."""
 import csv
+from math import isfinite
 import os
 from pathlib import Path
 import shutil
@@ -130,6 +131,9 @@ def gpu_lock(gpu):
 
 def execute(request, directory, interpreter, gpu, cache, temporary_cache, *, worker_module,
             run_root, context, log_path, stop=None):
+    timeout = request["config"]["resources"].get("worker_timeout_seconds", 8 * 3600)
+    if not isfinite(timeout) or timeout <= 0:
+        raise ValueError("worker_timeout_seconds должен быть конечным положительным числом")
     directory.mkdir(parents=True, exist_ok=True)
     stats = {"status": "failed", "peak_rss_bytes": 0, "peak_process_vram_mib": None,
              "sampling_seconds": request["config"]["resources"]["sample_interval_seconds"]}
@@ -158,12 +162,17 @@ def execute(request, directory, interpreter, gpu, cache, temporary_cache, *, wor
                 with subprocess.Popen(command, env=env, stdout=log, stderr=subprocess.STDOUT,
                                       start_new_session=True) as child, cancellation(child):
                     event(run_root, context, "worker_started", pid=child.pid)
+                    deadline = perf_counter() + timeout
                     while child.poll() is None:
                         if stop is not None and stop.is_set():
                             raise InterruptedError("Параллельная ветка отменена")
                         observe(child, gpu, stats)
+                        remaining = deadline - perf_counter()
+                        if remaining <= 0:
+                            event(run_root, context, "worker_timeout", level="ERROR", timeout_seconds=timeout)
+                            raise TimeoutError(f"Модельный этап превысил лимит {timeout} с. См. {log_path}")
                         try:
-                            child.wait(timeout=stats["sampling_seconds"])
+                            child.wait(timeout=min(stats["sampling_seconds"], remaining))
                         except subprocess.TimeoutExpired:
                             continue
             event(run_root, context, "worker_exited", returncode=child.returncode)

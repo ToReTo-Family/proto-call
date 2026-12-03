@@ -6,7 +6,6 @@ from ...models import gigaam
 from ...shared.experiment.artifacts import digest, read
 from ...shared.experiment.audio import read_audio
 from ...shared.experiment.blocks import block_result
-from ..gigaam_nemotron_diarization.worker import main
 
 
 def recognize(model, request, settings):
@@ -41,7 +40,3 @@ def recognize(model, request, settings):
             mixture_seconds += perf_counter() - started
     return {"fragments": fragments, "text_head": settings["text_head"], "compare_mixture": compare,
             "timing": {"comparison_seconds": mixture_seconds, "separated_asr_seconds": separated_seconds}}
-
-
-if __name__ == "__main__":
-    main(recognize_fragments=recognize)

@@ -1,11 +1,9 @@
-"""Прогноз VibeVoice в формате общего оценщика."""
+"""Задаёт порядок стадий и окружения для запуска метода."""
 from pathlib import Path
+from ...shared.experiment.pipeline import run as run_experiment
+from . import METHOD
+from .prediction import make_prediction
 
-from ...shared.experiment.artifacts import read, write
-from ...shared.experiment.pipeline import checkpoint, run as run_experiment
-from .stitch import stitch
-
-METHOD = "vibevoice_asr"
 
 
 def run(args):
@@ -14,12 +12,3 @@ def run(args):
         worker_module=f"{__package__}.worker", make_prediction=make_prediction,
         code_root=Path(__file__).parent.resolve(),
     )
-
-
-def make_prediction(root, recording, config):
-    blocks = read(checkpoint(root, "asr"))["blocks"]
-    utterances, mappings, duplicates = stitch(blocks, config["stitching"])
-    write(checkpoint(root, "attribution"), {
-        "recording_id": recording, "method": METHOD, "utterances": utterances,
-        "speaker_mappings": mappings, "removed_boundary_duplicates": duplicates,
-    })

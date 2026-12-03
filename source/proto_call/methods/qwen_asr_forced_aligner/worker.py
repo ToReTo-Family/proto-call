@@ -8,45 +8,9 @@ from time import perf_counter
 
 from ...shared.experiment.artifacts import read, write
 from ...shared.experiment.audio import read_audio
-from ...shared.experiment.blocks import block_result, progress
-from .blocks import RATE, aligned_words, block_plan, text_tokens
-
-
-def transcribe(model, audio, language):
-    result = model.transcribe(audio=(audio, RATE), language=language)[0]
-    return {"text": result.text.strip(), "language": result.language}
-
-
-def interval_audio(path, block):
-    return read_audio(path, block["input_start_sample"], block["input_end_sample"])
-
-
-def recognize(model, path, sample_count, settings, request):
-    blocks = list(block_plan(sample_count, settings))
-    for block in blocks:
-        block.update(block_result(request, block["block_id"], block,
-                                  lambda: transcribe(model, interval_audio(path, block), settings["language"])))
-    return {"blocks": blocks, "audio_samples": sample_count}
-
-
-def align(aligner, path, sample_count, asr_result, language, request):
-    if sample_count != asr_result["audio_samples"]:
-        raise ValueError("Длина входного WAV отличается от этапа ASR")
-    blocks = []
-    for block in asr_result["blocks"]:
-        result = {**block, "native_words": [], "words": [], "alignment_complete": True}
-        if text_tokens(block["text"]):
-            def align_block():
-                items = aligner.align(
-                    audio=(interval_audio(path, block), RATE), text=block["text"], language=language,
-                )[0]
-                return [{"text": item.text, "start_sec": float(item.start_time),
-                         "end_sec": float(item.end_time)} for item in items]
-            native = block_result(request, block["block_id"], block, align_block)
-            words = aligned_words(block, native)
-            result.update(native_words=native, words=words or [], alignment_complete=words is not None)
-        blocks.append(result)
-    return {"blocks": blocks}
+from ...shared.experiment.blocks import progress
+from .alignment import align
+from .asr import recognize, transcribe
 
 
 def run(request):

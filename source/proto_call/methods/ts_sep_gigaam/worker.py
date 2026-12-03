@@ -1,10 +1,12 @@
-"""Точка входа CPU-извлечения векторов и GPU-разделения."""
+"""Диспетчер извлечения i-векторов, разделения и распознавания TS-SEP."""
 import argparse
 import os
 from pathlib import Path
 import sys
 
 from ...shared.experiment.artifacts import read, write
+from ..gigaam_nemotron_diarization.worker import run as run_gigaam
+from .asr import recognize
 from .embeddings import extract
 from .separation import separate
 
@@ -17,7 +19,11 @@ def main():
     request = read(args.request)
     try:
         stages = {"speaker_embeddings": extract, "separation": separate}
-        write(args.output, stages[request["stage"]](request, args.output))
+        if request["stage"] in {"asr", "clips"}:
+            result = run_gigaam(request, recognize_fragments=recognize)
+        else:
+            result = stages[request["stage"]](request, args.output)
+        write(args.output, result)
     except Exception as error:
         message = str(error)
         if token := os.getenv("HF_TOKEN"):

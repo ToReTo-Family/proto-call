@@ -229,6 +229,12 @@ def process(root, method, args):
         write(manifest, meta)
         started = perf_counter()
         try:
+            gaps = prediction.get("asr_quality", {}).get("unresolved", [])
+            gap_note = ""
+            if gaps:
+                ranges = ", ".join(f"{gap['start_sec']:.3f}–{gap['end_sec']:.3f}" for gap in gaps)
+                gap_note = f"Пробелы распознавания (секунды от начала встречи): {ranges}. Содержание неизвестно."
+                meta["unresolved_audio"] = gaps
             if args.diarization_lm:
                 tick = perf_counter()
                 try:
@@ -251,11 +257,13 @@ def process(root, method, args):
                 write(manifest, meta)
             rows = records(prediction["utterances"], limit // 2)
             del prediction
-            write_text(folder / "transcript.md", "".join(
+            write_text(folder / "transcript.md", (gap_note + "\n\n" if gaps else "") + "".join(
                 f"[{row['id']}] {row['start']:.3f}–{row['end']:.3f} с · {row['speaker']}  \n{row['text']}\n\n"
                 for row in rows))
             if args.protocol:
                 instruction = Path(config["prompt"]).read_text(encoding="utf-8-sig")
+                if gaps:
+                    instruction += "\n" + gap_note
                 logging.getLogger(__name__).info("protocol model=%s input=%s", config["protocol_model"], meta["effective_input"])
                 tick = perf_counter()
                 with generator(config, config["protocol_model"], folder / "llm_requests") as (rev, ask):
