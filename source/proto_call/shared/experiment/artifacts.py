@@ -1,6 +1,7 @@
 """Запись результатов и идентификаторы запусков."""
 import hashlib
 import json
+import logging
 import os
 import re
 from contextlib import contextmanager
@@ -59,6 +60,7 @@ def event(root, context, name, *, level="INFO", **fields):
         os.write(fd, line)
     finally:
         os.close(fd)
+    logging.getLogger(__name__).log(logging.getLevelName(level), "%s", line.decode().rstrip())
 
 
 def validate_result(data, stage):
@@ -111,10 +113,17 @@ def verify_stage_coverage(result, request):
 
 @contextmanager
 def run_lock(root):
-    # flock освобождается ядром даже при аварийном завершении процесса.
-    import fcntl
-
     with (root / ".lock").open("a") as stream:
+        if os.name == "nt":
+            import msvcrt
+            stream.seek(0)
+            try:
+                msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+            except OSError as error:
+                raise RuntimeError(f"Каталог занят: {root}") from error
+            yield
+            return
+        import fcntl
         try:
             fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as error:

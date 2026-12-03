@@ -3,6 +3,8 @@ import argparse
 import os
 from pathlib import Path
 
+from ..command_logging import logged_call
+from .artifacts import new_id
 from .evaluation import evaluate_run, transcribe_clips
 
 
@@ -42,6 +44,13 @@ def main(*, method, run, worker_module, cpu_diarization=False, diarization_pytho
                          help="Запустить независимую диаризацию одновременно с ASR")
     meeting.add_argument("--diarization-gpu", help="Отдельная GPU для параллельной диаризации")
     resources(meeting)
+    post = commands.add_parser("postprocess", help="Обработать сохранённый prediction.json")
+    post.add_argument("--run-dir", type=Path, required=True)
+    for command in (meeting, post):
+        command.add_argument("--protocol", action="store_true", help="Создать разбор встречи и протокол Word")
+        command.add_argument("--diarization-lm", action="store_true", help="Попытаться исправить метки голосов")
+        command.add_argument("--protocol-id")
+        command.add_argument("--protocol-config", type=Path, default=Path("configs/protocol/settings.toml"))
 
     clips = commands.add_parser("transcribe-clips")
     reference(clips)
@@ -53,10 +62,31 @@ def main(*, method, run, worker_module, cpu_diarization=False, diarization_pytho
     reference(evaluation)
     evaluation.add_argument("--clip-id")
     evaluation.add_argument("--evaluation-id")
+    evaluation.add_argument("--diarization-lm-id", help="Включить исправленный прогноз указанного protocol_id")
     evaluation.add_argument("--episodes", type=Path)
     evaluation.add_argument("--replacements", type=Path)
     evaluation.add_argument("--tcpwer-collar", type=float)
     args = parser.parse_args()
+    if args.command == "run":
+        if args.resume and not args.run_id:
+            parser.error("--resume требует --run-id")
+        args.run_id = args.run_id or new_id()
+        recording, run_id = args.recording_id, args.run_id
+    else:
+        root = args.run_dir.resolve()
+        recording = root.parent.parent.name if root.parent.name == method else None
+        run_id = root.name
+    return logged_call(method, args.command, dispatch, args, parser, method, run, worker_module,
+                       comparison_predictions, recording=recording, run_id=run_id)
+
+
+def dispatch(args, parser, method, run, worker_module, comparison_predictions):
+    if args.command == "postprocess":
+        if not (args.protocol or args.diarization_lm):
+            parser.error("postprocess требует --protocol или --diarization-lm")
+        from .postprocess import process
+        process(args.run_dir, method, args)
+        return
     if args.command == "evaluate":
         evaluate_run(args, method=method, comparison_predictions=comparison_predictions)
         return
@@ -73,11 +103,14 @@ def main(*, method, run, worker_module, cpu_diarization=False, diarization_pytho
     if args.command == "transcribe-clips":
         transcribe_clips(args, method=method, worker_module=worker_module)
     else:
-        if args.resume and not args.run_id:
-            parser.error("--resume требует --run-id")
         # Сохраняем путь внутри .venv, даже если python — символьная ссылка.
         if hasattr(args, "diarization_python"):
             args.diarization_python = args.diarization_python.expanduser().absolute()
             if not args.diarization_python.is_file():
                 parser.error(f"Интерпретатор диаризации не найден: {args.diarization_python}")
-        run(args)
+        if args.protocol or args.diarization_lm:
+            from .postprocess import process
+            run(args)
+            process(args.runs_root / args.recording_id / method / args.run_id, method, args)
+        else:
+            run(args)

@@ -12,6 +12,7 @@ from time import perf_counter
 
 import psutil
 
+from ..command_logging import worker_log
 from .artifacts import event, new_id, read, run_lock, stage_files, validate_result, verify_stage_coverage, write
 
 GIB = 1024 ** 3
@@ -145,6 +146,7 @@ def execute(request, directory, interpreter, gpu, cache, temporary_cache, *, wor
             env["HF_HUB_OFFLINE"] = "0" if request["allow_download"] else "1"
             env["HF_HUB_DISABLE_TELEMETRY"] = "1"
             env["PYTHONUNBUFFERED"] = "1"
+            env["PROTOCALL_WORKER_LOG"] = "1"
             env["HF_HUB_CACHE"] = temporary if temporary_cache else str(cache)
             if temporary_cache:
                 env["HF_XET_CACHE"] = str(Path(temporary) / "xet")
@@ -152,7 +154,7 @@ def execute(request, directory, interpreter, gpu, cache, temporary_cache, *, wor
             request_path = directory / "request.json"
             write(request_path, {**request, "log_root": str(run_root), "log_context": context})
             command = [str(interpreter), "-m", worker_module, str(request_path), str(candidate)]
-            with log_path.open("ab") as log:
+            with worker_log(log_path, run_root, context) as log:
                 with subprocess.Popen(command, env=env, stdout=log, stderr=subprocess.STDOUT,
                                       start_new_session=True) as child, cancellation(child):
                     event(run_root, context, "worker_started", pid=child.pid)

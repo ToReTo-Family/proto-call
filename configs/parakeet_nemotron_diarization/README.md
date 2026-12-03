@@ -7,9 +7,11 @@ Parakeet распознаёт речь и выдаёт время токенов
 Выполняйте команды в Bash из корня ProtoCall на Linux x86_64 с NVIDIA GPU и nvidia-smi. Один профиль uv фиксирует Python 3.12, PyTorch 2.6.0 cu124 и Transformers 5.24.1. Корневой профиль проекта продолжает использоваться, например, для команды segmentation.
 
 ```bash
-PROFILE=configs/parakeet_nemotron_diarization
+PROJECT_ROOT=/home/user/Kachanov/Active/proto-call
+cd "$PROJECT_ROOT"
+PROFILE="$PROJECT_ROOT/configs/parakeet_nemotron_diarization"
 uv sync --project "$PROFILE" --locked --python 3.12
-export PYTHONPATH="$PWD/source"
+export PYTHONPATH="$PROJECT_ROOT/source"
 METHOD=proto_call.methods.parakeet_nemotron_diarization
 ```
 
@@ -21,12 +23,17 @@ METHOD=proto_call.methods.parakeet_nemotron_diarization
 RECORDING=meeting_001
 RUN_ID=nvidia_001
 GPU=0
-WAV="data/interim/$RECORDING/audio_16k_mono.wav"
-RUN="data/runs/$RECORDING/parakeet_nemotron_diarization/$RUN_ID"
+WAV="$PROJECT_ROOT/data/interim/$RECORDING/audio_16k_mono.wav"
+RUN="$PROJECT_ROOT/data/runs/$RECORDING/parakeet_nemotron_diarization/$RUN_ID"
 
+# Выберите режим перед запуском. По умолчанию сохраняется только речевой прогноз.
+LLM_ARGS=()
+# LLM_ARGS=(--protocol --protocol-id p01)
+# LLM_ARGS=(--protocol --diarization-lm --protocol-id p01)
 uv run --project "$PROFILE" --locked python -m "$METHOD" run \
   --recording-id "$RECORDING" --run-id "$RUN_ID" \
-  --audio "$WAV" --gpu "$GPU" --allow-download
+  --audio "$WAV" --gpu "$GPU" --allow-download \
+  --config "$PROFILE/pipeline.toml" --runs-root "$PROJECT_ROOT/data/runs" "${LLM_ARGS[@]}"
 ```
 
 Укажите индекс или UUID выделенной GPU из nvidia-smi. Подайте полную монофоническую WAV 16 кГц, соответствующую манифесту нарезки. [Настройки моделей и ресурсов](./pipeline.toml)
@@ -41,20 +48,20 @@ uv run --project "$PROFILE" --locked python -m "$METHOD" run \
 
 GOLD указывает на итоговый JSON ручной разметки ProtoCall 2.0. Для предварительного сравнения используйте draft. Для итогового сравнения используйте reviewed. Для всех методов выбирайте одну версию эталона и одинаковые контрольные клипы.
 
-??? ?????? ??????????? ?????? `annotations.json`. ??????? ?????????? ??????, ?????? ???????? ? ????????? ?????? ??? ???? ???????.
+Ручной эталон нужен на этапе оценки. Используйте один экспорт разметки и одинаковый статус чанков при сравнении методов.
 
 ```bash
-GOLD="data/processed/manual_annotations/$RECORDING/annotations.json"
+GOLD="$PROJECT_ROOT/data/processed/manual_annotations/$RECORDING/annotations.json"
 STATUS=draft
 CLIP_ID=control_001
 EVALUATION_ID=draft_001
 
 uv run --project "$PROFILE" --locked python -m "$METHOD" transcribe-clips \
-  --run-dir "$RUN" --reference "$GOLD" --status "$STATUS" --audio-root . \
+  --run-dir "$RUN" --reference "$GOLD" --status "$STATUS" --audio-root "$PROJECT_ROOT" \
   --clip-id "$CLIP_ID" --gpu "$GPU" --allow-download
 
 uv run --project "$PROFILE" --locked python -m "$METHOD" evaluate \
-  --run-dir "$RUN" --reference "$GOLD" --status "$STATUS" --audio-root . \
+  --run-dir "$RUN" --reference "$GOLD" --status "$STATUS" --audio-root "$PROJECT_ROOT" \
   --clip-id "$CLIP_ID" --evaluation-id "$EVALUATION_ID"
 ```
 
@@ -82,3 +89,31 @@ data/runs/<recording_id>/parakeet_nemotron_diarization/<run_id>/
 В prediction.json находятся интервалы диаризации, слова и реплики с анонимными говорящими. performance.json содержит время, RTF и наблюдаемые пики памяти. Метрики сохраняются в общем формате в methods.parakeet_nemotron_diarization. Для переоценки задайте новый evaluation_id. При исправлении только текста можно переиспользовать сохранённые клипы с теми же ключами, границами и WAV.
 
 uv.lock зафиксирован. Совместимость с драйвером, время, потребление памяти и качество на аудио предстоит проверить на целевом сервере.
+
+## Windows PowerShell
+
+Подготовка WAV и экспорт доступны в корневом окружении. Для модельного запуска используйте Bash на Linux. После копирования каталога запуска, полного WAV, чанков и эталона можно посчитать метрики на Windows. Если с сервера также скопированы результаты контрольных клипов, добавьте `--clip-id control_001` для WER и CER.
+
+```powershell
+$ProjectRoot = 'C:\Projects\proto-call'
+Set-Location -LiteralPath $ProjectRoot
+uv sync --locked --python 3.12 --group evaluation
+
+uv run --locked --group evaluation python -m proto_call.methods.parakeet_nemotron_diarization evaluate `
+  --run-dir "$ProjectRoot\data\runs\meeting_001\parakeet_nemotron_diarization\nvidia_001" `
+  --reference "$ProjectRoot\data\processed\manual_annotations\meeting_001\annotations.json" `
+  --source-audio "$ProjectRoot\data\interim\meeting_001\audio_16k_mono.wav" `
+  --audio-root "$ProjectRoot" --status draft --evaluation-id draft_win_001
+```
+
+Для генерации протокола по перенесённому запуску выполните в PowerShell следующий блок из той же корневой среды. Укажите доступный сервис Ollama в [настройках протокола](../protocol/README.md). Флаг `--diarization-lm` добавляет коррекцию голосов.
+
+```powershell
+$ProjectRoot = 'C:\Projects\proto-call'
+Set-Location -LiteralPath $ProjectRoot
+uv run --locked python -m proto_call.methods.parakeet_nemotron_diarization postprocess `
+  --run-dir "$ProjectRoot\data\runs\meeting_001\parakeet_nemotron_diarization\nvidia_001" `
+  --protocol --protocol-id p01
+```
+
+[Сегментация и экспорт разметки](../segmentation/README.md)

@@ -1,16 +1,36 @@
 # Оценка одной встречи
 
-Из корня проекта установите зависимости группы `evaluation` через `uv sync --group evaluation`. Для предварительной оценки результат метода можно передать так:
+Для предварительной оценки используйте сохранённый прогноз запуска `baseline_001` и текущий `annotations.json`.
+
+### Linux Bash
 
 ```bash
-uv run --group evaluation python -m proto_call.shared.evaluation \
-  --reference data/processed/manual_annotations/meeting_001/annotations.json \
-  --prediction data/runs/meeting_001/whisperx_pyannote/prediction.json \
-  --status draft --audio-root . \
-  --output data/runs/meeting_001/comparison.json
+PROJECT_ROOT=/home/user/Kachanov/Active/proto-call
+cd "$PROJECT_ROOT"
+uv sync --locked --python 3.12 --group evaluation
+
+uv run --locked --group evaluation python -m proto_call.shared.evaluation \
+  --reference "$PROJECT_ROOT/data/processed/manual_annotations/meeting_001/annotations.json" \
+  --prediction "$PROJECT_ROOT/data/runs/meeting_001/whisperx_pyannote/baseline_001/prediction.json" \
+  --status draft --audio-root "$PROJECT_ROOT" \
+  --output "$PROJECT_ROOT/data/runs/meeting_001/comparison.json"
 ```
 
-Путь к прогнозу в примере условный. Повторите `--prediction` для остальных методов одного сравнения. Текстовая маска строится по ручной разметке и одинакова для всех методов. В оценку входит слово, середина которого попадает в маску. По умолчанию отбираются reviewed-чанки. В draft область оценки ограничена явно размеченными интервалами. Для тихого среза укажите корень относительных путей WAV через `--audio-root`.
+### Windows PowerShell
+
+```powershell
+$ProjectRoot = 'C:\Projects\proto-call'
+Set-Location -LiteralPath $ProjectRoot
+uv sync --locked --python 3.12 --group evaluation
+
+uv run --locked --group evaluation python -m proto_call.shared.evaluation `
+  --reference "$ProjectRoot\data\processed\manual_annotations\meeting_001\annotations.json" `
+  --prediction "$ProjectRoot\data\runs\meeting_001\whisperx_pyannote\baseline_001\prediction.json" `
+  --status draft --audio-root "$ProjectRoot" `
+  --output "$ProjectRoot\data\runs\meeting_001\comparison.json"
+```
+
+Повторите `--prediction` для остальных методов одного сравнения. Для проверки хеша запуска, загрузки контрольных клипов и сохранения отчёта в `evaluation/<evaluation_id>/` используйте команду `evaluate` конкретного метода. Текстовая маска строится по ручной разметке и одинакова для всех методов. В оценку входит слово, середина которого попадает в маску. По умолчанию отбираются чанки `reviewed`. В `draft` область оценки ограничена явно размеченными интервалами.
 
 ## Прогноз
 

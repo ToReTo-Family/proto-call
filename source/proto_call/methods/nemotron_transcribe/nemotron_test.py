@@ -836,6 +836,12 @@ def parser() -> argparse.ArgumentParser:
 def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     args = parser().parse_args()
+    from ...shared.command_logging import logged_call
+    return logged_call("nemotron_transcribe", args.command, dispatch, args,
+                       run_id=getattr(args, "run_id", None), extra_loggers=("nemotron_test",))
+
+
+def dispatch(args) -> int:
     try:
         configure_env(args.env_file)
         if args.command == "preflight":

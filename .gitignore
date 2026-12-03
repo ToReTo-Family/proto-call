@@ -19,6 +19,7 @@ wheels/
 
 # Local recordings, annotations, artifacts and model caches
 /data/
+/logs/
 /.cache/
 *.safetensors
 *.ckpt

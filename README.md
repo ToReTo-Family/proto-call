@@ -4,7 +4,11 @@
 
 ## Запуск на Linux
 
-Запускайте команды Bash из корня проекта. Модельные профили рассчитаны на Linux x86_64. Используйте `uv sync --locked` с версией Python из профиля.
+Журналы команд сохраняются в `logs/<метод>/<recording_id>/<run_id>/` в корне проекта. Каждый вызов `run`, `transcribe-clips`, `evaluate` или `postprocess` получает отдельный UTF-8 файл с именем команды, временем UTC и идентификатором попытки. В `workers/` того же каталога находится вывод дочерних процессов по этапам. Если рабочие данные и проект расположены на разных файловых системах, этот вывод копируется по завершении этапа; во время работы он доступен в каталоге прогона. Журналы подготовки данных находятся в `logs/segmentation/`, отдельной оценки — в `logs/evaluation/`, агрегирования CSV — в `logs/summary/`, архивного метода — в `logs/nemotron_transcribe/`.
+
+К команде `run` любого из шести методов можно добавить `--protocol` и опционально `--diarization-lm`. Для готового речевого прогона используйте `postprocess`. [Команды, настройка Ollama и файлы протокола](configs/protocol/README.md)
+
+Запускайте команды Bash из `/home/user/Kachanov/Active/proto-call`. Модельные профили рассчитаны на Linux x86_64. В инструкции каждого метода есть команды для сервера и блок PowerShell для CPU-оценки на Windows из `C:\Projects\proto-call`.
 
 | Метод | Профиль и команды |
 |---|---|
@@ -21,7 +25,32 @@ GigaAM и Qwen переиспользуют окружение Nemotron. TS-SEP 
 
 ## Полная запись и ручной эталон
 
-Для встречи `meeting_001` во все методы передаётся `data/interim/meeting_001/audio_16k_mono.wav` длительностью 81:42,113. Оценка берёт ручную разметку только из `data/processed/manual_annotations/meeting_001/annotations.json`. Для черновой проверки явно укажите `--status draft`. Для итоговой оценки используйте `--status reviewed` и размечайте весь каждый проверенный чанк.
+### Выбор режима для всех шести методов
+
+Сначала выполните раздел установки из инструкции выбранного метода выше. В каждой инструкции команда `run` использует массив Bash `LLM_ARGS`. Выберите одно значение до вызова команды.
+
+| Значение в Bash | Результат |
+|---|---|
+| `LLM_ARGS=()` | Речевой прогноз и расшифровка с анонимными говорящими, без обращения к Ollama |
+| `LLM_ARGS=(--protocol --protocol-id p01)` | Речевой прогноз, разбор встречи и DOCX |
+| `LLM_ARGS=(--protocol --diarization-lm --protocol-id p01)` | Коррекция голосов перед генерацией разбора и DOCX. При отказе коррекции используется исходный прогноз |
+
+Для нового полного запуска выберите свободный `RUN_ID`. Если речевой прогноз уже готов, используйте `postprocess` по этому каталогу. Для DOCX на машине, где выполняется команда, нужен `data/raw/template/protocol.docx`; WAV, шаблон и локальные результаты хранятся отдельно от Git. [Настройка Ollama и команды постобработки](configs/protocol/README.md)
+
+**Запуск GPU-пайплайна с Windows.** В PowerShell откройте сессию на Linux-сервере. Укажите свой SSH-адрес. В открывшейся оболочке выполните Bash-блоки выбранного метода, включая выбор `LLM_ARGS`. Так для всех трёх режимов используются серверные CUDA-профили и серверные пути.
+
+```powershell
+$GpuServer = Read-Host 'SSH-адрес GPU-сервера (user@host)'
+ssh -t $GpuServer 'cd /home/user/Kachanov/Active/proto-call && exec bash -i'
+```
+
+Для локальной работы с готовым результатом скопируйте каталог речевого прогона с сервера в `C:\Projects\proto-call\data\runs\<recording_id>\<method>\<run_id>`. В конце каждой инструкции приведены команды PowerShell для генерации протокола и оценки. При постобработке на ноутбуке укажите доступный сервер Ollama в настройках. Параметр `ollama_gpu` применяется только при запуске клиента на Linux-хосте соответствующей GPU.
+
+### Данные для оценки
+
+[Подготовка WAV, сегментация и экспорт из Label Studio](configs/segmentation/README.md)
+
+Для встречи `meeting_001` во все методы передаётся `data/interim/meeting_001/audio_16k_mono.wav` длительностью 81:42,113. Оценка берёт ручную разметку только из `data/processed/manual_annotations/meeting_001/annotations.json`. Для черновой проверки явно укажите `--status draft`. Для итоговой оценки используйте `--status reviewed` после проверки каждого выбранного чанка целиком.
 
 `transcribe-clips` нужен для WER и CER на одноголосых ручных клипах. `evaluate` работает на CPU из опубликованного прогноза. Укажите новый `--evaluation-id` после правки эталона. При неизменных клипах используйте прежний `--clip-id`. Если часть клипов изменилась, передайте новый `--clip-id` и ID предыдущего проверенного набора через `--reuse-clips`. Совпавшие по PCM и границам клипы используются повторно. Для старого эталона без SHA оценщик проверяет PCM чанков по полному WAV. После переноса каталога укажите путь к полному WAV через `--source-audio` и корень чанков через `--audio-root`.
 
@@ -52,9 +81,17 @@ data/runs/<recording_id>/<method>/<run_id>/
 Для сводки из сохранённых файлов используйте корневой профиль.
 
 ```bash
-export PYTHONPATH="$PWD/source"
+PROJECT_ROOT=/home/user/Kachanov/Active/proto-call
+cd "$PROJECT_ROOT"
 uv run --locked python -m proto_call.shared.experiment.summary \
-  --runs-root data/runs --output data/runs/comparison.csv
+  --runs-root "$PROJECT_ROOT/data/runs" --output "$PROJECT_ROOT/data/runs/comparison.csv"
+```
+
+```powershell
+$ProjectRoot = 'C:\Projects\proto-call'
+Set-Location -LiteralPath $ProjectRoot
+uv run --locked python -m proto_call.shared.experiment.summary `
+  --runs-root "$ProjectRoot\data\runs" --output "$ProjectRoot\data\runs\comparison.csv"
 ```
 
 Сравнивайте строки `primary=True` в одной группе `comparison_group`. При сравнении RTF учитывайте режим кеша, GPU, повторные попытки, переиспользование диаризации и дополнительный контроль смеси у TS-SEP. Медианы и P90 границ по нескольким встречам вычисляйте по отдельным парам интервалов. [Определения метрик](md/audio_quality_metrics.md)

@@ -7,10 +7,12 @@ VibeVoice-ASR одновременно выдаёт текст, границы �
 Выполняйте команды в Bash из корня проекта на Linux x86_64. Нужны uv, Python 3.12, `nvidia-smi` и выделенная NVIDIA GPU с аппаратной поддержкой BF16 и драйвером, совместимым с CUDA 12.4. Профиль использует Transformers 5.24.1 и PyTorch 2.6.0 cu124. Для запуска используется одна среда в `configs/vibevoice_asr/.venv`.
 
 ```bash
-PROFILE=configs/vibevoice_asr
+PROJECT_ROOT=/home/user/Kachanov/Active/proto-call
+cd "$PROJECT_ROOT"
+PROFILE="$PROJECT_ROOT/configs/vibevoice_asr"
 uv sync --project "$PROFILE" --locked --python 3.12
 
-export PYTHONPATH="$PWD/source"
+export PYTHONPATH="$PROJECT_ROOT/source"
 METHOD=proto_call.methods.vibevoice_asr
 ```
 
@@ -24,12 +26,17 @@ METHOD=proto_call.methods.vibevoice_asr
 RECORDING=meeting_001
 RUN_ID=vibevoice_001
 GPU=0
-WAV="data/interim/$RECORDING/audio_16k_mono.wav"
-RUN="data/runs/$RECORDING/vibevoice_asr/$RUN_ID"
+WAV="$PROJECT_ROOT/data/interim/$RECORDING/audio_16k_mono.wav"
+RUN="$PROJECT_ROOT/data/runs/$RECORDING/vibevoice_asr/$RUN_ID"
 
+# Выберите режим перед запуском. По умолчанию сохраняется только речевой прогноз.
+LLM_ARGS=()
+# LLM_ARGS=(--protocol --protocol-id p01)
+# LLM_ARGS=(--protocol --diarization-lm --protocol-id p01)
 uv run --project "$PROFILE" --locked python -m "$METHOD" run \
   --recording-id "$RECORDING" --run-id "$RUN_ID" \
-  --audio "$WAV" --gpu "$GPU" --allow-download
+  --audio "$WAV" --gpu "$GPU" --allow-download \
+  --config "$PROFILE/pipeline.toml" --runs-root "$PROJECT_ROOT/data/runs" "${LLM_ARGS[@]}"
 ```
 
 - **ASR.** Пайплайн читает запись блоками по 10 минут с общими 15 секундами между соседними входами. Каждый блок пересчитывается в 24 кГц в памяти. Сырой ответ, границы входа и разобранные реплики сохраняются в отдельный JSON блока.
@@ -40,20 +47,20 @@ uv run --project "$PROFILE" --locked python -m "$METHOD" run \
 
 ## 3. Оценка качества
 
-??? ?????? ??????????? ?????? `annotations.json`. ??????? ?????????? ??????, ?????? ???????? ? ????????? ?????? ??? ???? ???????.
+Ручной эталон нужен на этапе оценки. Используйте один экспорт разметки и одинаковый статус чанков при сравнении методов.
 
 ```bash
-GOLD="data/processed/manual_annotations/$RECORDING/annotations.json"
+GOLD="$PROJECT_ROOT/data/processed/manual_annotations/$RECORDING/annotations.json"
 STATUS=draft
 CLIP_ID=control_001
 EVALUATION_ID=draft_001
 
 uv run --project "$PROFILE" --locked python -m "$METHOD" transcribe-clips \
-  --run-dir "$RUN" --reference "$GOLD" --status "$STATUS" --audio-root . \
+  --run-dir "$RUN" --reference "$GOLD" --status "$STATUS" --audio-root "$PROJECT_ROOT" \
   --clip-id "$CLIP_ID" --gpu "$GPU" --allow-download
 
 uv run --project "$PROFILE" --locked python -m "$METHOD" evaluate \
-  --run-dir "$RUN" --reference "$GOLD" --status "$STATUS" --audio-root . \
+  --run-dir "$RUN" --reference "$GOLD" --status "$STATUS" --audio-root "$PROJECT_ROOT" \
   --clip-id "$CLIP_ID" --evaluation-id "$EVALUATION_ID"
 ```
 
@@ -83,3 +90,31 @@ data/runs/<recording_id>/vibevoice_asr/<run_id>/
 `prediction.json` содержит реплики и таблицу сопоставления локальных ID. `performance.json` содержит длительность, RTF и наблюдаемые пики памяти по этапам. В `metrics.json` показатели находятся в `methods.vibevoice_asr`.
 
 Версии зависимостей зафиксированы в `uv.lock`. Работоспособность CUDA, потребление памяти и качество на встречах предстоит проверить на сервере.
+
+## Windows PowerShell
+
+Подготовка WAV и экспорт доступны в корневом окружении. Для модельного запуска используйте Bash на Linux. После копирования каталога запуска, полного WAV, чанков и эталона можно посчитать метрики на Windows. Если с сервера также скопированы результаты контрольных клипов, добавьте `--clip-id control_001` для WER и CER.
+
+```powershell
+$ProjectRoot = 'C:\Projects\proto-call'
+Set-Location -LiteralPath $ProjectRoot
+uv sync --locked --python 3.12 --group evaluation
+
+uv run --locked --group evaluation python -m proto_call.methods.vibevoice_asr evaluate `
+  --run-dir "$ProjectRoot\data\runs\meeting_001\vibevoice_asr\vibevoice_001" `
+  --reference "$ProjectRoot\data\processed\manual_annotations\meeting_001\annotations.json" `
+  --source-audio "$ProjectRoot\data\interim\meeting_001\audio_16k_mono.wav" `
+  --audio-root "$ProjectRoot" --status draft --evaluation-id draft_win_001
+```
+
+Для генерации протокола по перенесённому запуску выполните в PowerShell следующий блок из той же корневой среды. Укажите доступный сервис Ollama в [настройках протокола](../protocol/README.md). Флаг `--diarization-lm` добавляет коррекцию голосов.
+
+```powershell
+$ProjectRoot = 'C:\Projects\proto-call'
+Set-Location -LiteralPath $ProjectRoot
+uv run --locked python -m proto_call.methods.vibevoice_asr postprocess `
+  --run-dir "$ProjectRoot\data\runs\meeting_001\vibevoice_asr\vibevoice_001" `
+  --protocol --protocol-id p01
+```
+
+[Сегментация и экспорт разметки](../segmentation/README.md)

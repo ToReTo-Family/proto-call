@@ -2,6 +2,7 @@ import argparse
 import math
 import tomllib
 from pathlib import Path
+from ..shared.command_logging import logged_call
 
 
 def load_settings(path):
@@ -46,14 +47,18 @@ def main():
     export.add_argument("--manifest", required=True)
     export.add_argument("--output", required=True)
     args = parser.parse_args()
-    from dotenv import load_dotenv
-    load_dotenv(Path(args.env), override=False)
     try:
-        if args.command == "prepare":
-            vars(args).update(load_settings(args.config))
-            from .prepare import prepare as run
-        else:
-            from .export import convert as run
-        run(args)
+        return logged_call("segmentation", args.command, dispatch, args)
     except (ValueError, KeyError, OSError) as error:
         parser.exit(1, f"Ошибка: {error}\n")
+
+
+def dispatch(args):
+    from dotenv import load_dotenv
+    load_dotenv(Path(args.env), override=False)
+    if args.command == "prepare":
+        vars(args).update(load_settings(args.config))
+        from .prepare import prepare as run
+    else:
+        from .export import convert as run
+    run(args)

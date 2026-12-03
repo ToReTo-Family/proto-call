@@ -220,6 +220,16 @@ def evaluate_inputs(args, state, directory, method, comparison_predictions):
         if path := getattr(args, name):
             inputs[f"{name}_sha256"] = digest(path)
     predictions = {method: prediction}
+    if protocol_id := getattr(args, "diarization_lm_id", None):
+        folder = args.run_dir / "protocol" / identifier(protocol_id) / "diarization_lm"
+        manifest = read(folder / "manifest.json")
+        corrected = folder / "prediction.corrected.json"
+        if (manifest["status"] != "completed" or manifest["effective_input"] != "diarization_lm"
+                or manifest["fingerprint"]["prediction_sha256"] != inputs["prediction_sha256"]
+                or digest(corrected) != manifest["corrected_sha256"]):
+            raise ValueError("Нет проверенного результата коррекции для этого прогноза")
+        predictions[method + "_diarization_lm"] = read(corrected)
+        inputs.update(diarization_lm_id=protocol_id, corrected_sha256=manifest["corrected_sha256"])
     if comparison_predictions is not None:
         predictions.update(comparison_predictions(prediction))
     for candidate in predictions.values():

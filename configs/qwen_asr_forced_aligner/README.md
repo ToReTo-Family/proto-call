@@ -7,13 +7,15 @@ Qwen3-ASR-1.7B распознаёт речь. Qwen3-ForcedAligner-0.6B опре�
 Выполняйте команды в Bash из корня проекта на Linux x86_64. Нужны uv, Python 3.12, nvidia-smi и выделенная GPU с поддержкой CUDA 12.4 и BF16, например A100. Для Qwen используется qwen-asr 0.0.6 с Transformers 4.57.6 и PyTorch 2.6.0 cu124. Для Nemotron переиспользуется профиль метода № 2 с Transformers 5.24.1.
 
 ```bash
-NEMOTRON=configs/parakeet_nemotron_diarization
-PROFILE=configs/qwen_asr_forced_aligner
+PROJECT_ROOT=/home/user/Kachanov/Active/proto-call
+cd "$PROJECT_ROOT"
+NEMOTRON="$PROJECT_ROOT/configs/parakeet_nemotron_diarization"
+PROFILE="$PROJECT_ROOT/configs/qwen_asr_forced_aligner"
 
 uv sync --project "$NEMOTRON" --locked --python 3.12
 uv sync --project "$PROFILE" --locked --python 3.12
 
-export PYTHONPATH="$PWD/source"
+export PYTHONPATH="$PROJECT_ROOT/source"
 METHOD=proto_call.methods.qwen_asr_forced_aligner
 ```
 
@@ -25,12 +27,17 @@ METHOD=proto_call.methods.qwen_asr_forced_aligner
 RECORDING=meeting_001
 RUN_ID=qwen_001
 GPU=0
-WAV="data/interim/$RECORDING/audio_16k_mono.wav"
-RUN="data/runs/$RECORDING/qwen_asr_forced_aligner/$RUN_ID"
+WAV="$PROJECT_ROOT/data/interim/$RECORDING/audio_16k_mono.wav"
+RUN="$PROJECT_ROOT/data/runs/$RECORDING/qwen_asr_forced_aligner/$RUN_ID"
 
+# Выберите режим перед запуском. По умолчанию сохраняется только речевой прогноз.
+LLM_ARGS=()
+# LLM_ARGS=(--protocol --protocol-id p01)
+# LLM_ARGS=(--protocol --diarization-lm --protocol-id p01)
 uv run --project "$PROFILE" --locked python -m "$METHOD" run \
   --recording-id "$RECORDING" --run-id "$RUN_ID" \
-  --audio "$WAV" --gpu "$GPU" --allow-download
+  --audio "$WAV" --gpu "$GPU" --allow-download \
+  --config "$PROFILE/pipeline.toml" --runs-root "$PROJECT_ROOT/data/runs" "${LLM_ARGS[@]}"
 ```
 
 Укажите индекс или UUID выделенной GPU из nvidia-smi. Вход — полная моно WAV 16 кГц на шкале времени ручной разметки. Параметры, модели и пороги ресурсов настраиваются в [pipeline.toml](./pipeline.toml).
@@ -42,20 +49,20 @@ uv run --project "$PROFILE" --locked python -m "$METHOD" run \
 
 ## 3. Оценка качества
 
-??? ?????? ??????????? ?????? `annotations.json`. ??????? ?????????? ??????, ?????? ???????? ? ????????? ?????? ??? ???? ???????.
+Ручной эталон нужен на этапе оценки. Используйте один экспорт разметки и одинаковый статус чанков при сравнении методов.
 
 ```bash
-GOLD="data/processed/manual_annotations/$RECORDING/annotations.json"
+GOLD="$PROJECT_ROOT/data/processed/manual_annotations/$RECORDING/annotations.json"
 STATUS=draft
 CLIP_ID=control_001
 EVALUATION_ID=draft_001
 
 uv run --project "$PROFILE" --locked python -m "$METHOD" transcribe-clips \
-  --run-dir "$RUN" --reference "$GOLD" --status "$STATUS" --audio-root . \
+  --run-dir "$RUN" --reference "$GOLD" --status "$STATUS" --audio-root "$PROJECT_ROOT" \
   --clip-id "$CLIP_ID" --gpu "$GPU" --allow-download
 
 uv run --project "$PROFILE" --locked python -m "$METHOD" evaluate \
-  --run-dir "$RUN" --reference "$GOLD" --status "$STATUS" --audio-root . \
+  --run-dir "$RUN" --reference "$GOLD" --status "$STATUS" --audio-root "$PROJECT_ROOT" \
   --clip-id "$CLIP_ID" --evaluation-id "$EVALUATION_ID"
 ```
 
@@ -82,3 +89,31 @@ data/runs/<recording_id>/qwen_asr_forced_aligner/<run_id>/
 prediction.json содержит диаризацию, реплики и, при полном выравнивании, слова. Для DER и оценки перекрытий используются полные интервалы Nemotron, для VAD — их объединение. performance.json сохраняет время, RTF и наблюдаемые пики памяти по этапам. В metrics.json результаты представлены в methods.qwen_asr_forced_aligner.
 
 Профиль зависимостей зафиксирован в uv.lock. Работоспособность CUDA, качество распознавания и потребление ресурсов предстоит измерить на сервере.
+
+## Windows PowerShell
+
+Подготовка WAV и экспорт доступны в корневом окружении. Для модельного запуска используйте Bash на Linux. После копирования каталога запуска, полного WAV, чанков и эталона можно посчитать метрики на Windows. Если с сервера также скопированы результаты контрольных клипов, добавьте `--clip-id control_001` для WER и CER.
+
+```powershell
+$ProjectRoot = 'C:\Projects\proto-call'
+Set-Location -LiteralPath $ProjectRoot
+uv sync --locked --python 3.12 --group evaluation
+
+uv run --locked --group evaluation python -m proto_call.methods.qwen_asr_forced_aligner evaluate `
+  --run-dir "$ProjectRoot\data\runs\meeting_001\qwen_asr_forced_aligner\qwen_001" `
+  --reference "$ProjectRoot\data\processed\manual_annotations\meeting_001\annotations.json" `
+  --source-audio "$ProjectRoot\data\interim\meeting_001\audio_16k_mono.wav" `
+  --audio-root "$ProjectRoot" --status draft --evaluation-id draft_win_001
+```
+
+Для генерации протокола по перенесённому запуску выполните в PowerShell следующий блок из той же корневой среды. Укажите доступный сервис Ollama в [настройках протокола](../protocol/README.md). Флаг `--diarization-lm` добавляет коррекцию голосов.
+
+```powershell
+$ProjectRoot = 'C:\Projects\proto-call'
+Set-Location -LiteralPath $ProjectRoot
+uv run --locked python -m proto_call.methods.qwen_asr_forced_aligner postprocess `
+  --run-dir "$ProjectRoot\data\runs\meeting_001\qwen_asr_forced_aligner\qwen_001" `
+  --protocol --protocol-id p01
+```
+
+[Сегментация и экспорт разметки](../segmentation/README.md)

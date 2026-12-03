@@ -75,6 +75,11 @@ def main():
     parser.add_argument("--runs-root", type=Path, default=Path("data/runs"))
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
+    from ..command_logging import logged_call
+    return logged_call("summary", "summary", generate, args, parser)
+
+
+def generate(args, parser):
     if args.output.suffix.lower() != ".csv":
         parser.error("Укажите отдельный выходной файл .csv")
     results = list(rows(args.runs_root))
@@ -85,6 +90,8 @@ def main():
     writer.writeheader()
     writer.writerows(results)
     write_text(args.output, stream.getvalue())
+    import logging
+    logging.getLogger(__name__).info("rows=%d output=%s", len(results), args.output)
 
 
 if __name__ == "__main__":

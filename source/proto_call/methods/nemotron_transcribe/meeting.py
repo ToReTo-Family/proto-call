@@ -240,6 +240,12 @@ def parser():
 def main():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     args = parser().parse_args()
+    from ...shared.command_logging import logged_call
+    return logged_call("nemotron_transcribe", args.command, dispatch, args,
+                       run_id=getattr(args, "run_id", None), extra_loggers=("meeting", "nemotron_test"))
+
+
+def dispatch(args):
     from .nemotron_test import configure_env, safe_error
     stage_path, handler, state = None, None, {}
     try:

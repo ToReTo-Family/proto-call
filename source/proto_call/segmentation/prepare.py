@@ -1,5 +1,6 @@
 """Полное декодирование и ресемплирование ДО VAD и нарезки."""
 import hashlib
+import logging
 from pathlib import Path
 from urllib.parse import quote
 from .core import boundaries, write_json
@@ -15,6 +16,7 @@ def prepare(args):
     from ..shared.experiment.artifacts import digest as file_digest
 
     source = Path(args.input).resolve()
+    logging.getLogger(__name__).info("prepare input=%s output=%s", source, args.output)
     root = Path(args.output).resolve()
     if root.exists():
         raise ValueError("Каталог результата уже существует. Укажите новый --output")
@@ -77,4 +79,5 @@ def prepare(args):
                                        "audio_sha256": file_digest(mono_path), "audio_samples": len(audio),
                                        "chunks": chunks})
     write_json(root / "tasks.json", tasks)
+    logging.getLogger(__name__).info("prepared chunks=%d output=%s", len(chunks), root)
     print(f"Готово: {len(chunks)} фрагментов; импортируйте {root / 'tasks.json'}")

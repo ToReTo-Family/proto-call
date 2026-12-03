@@ -1,6 +1,8 @@
 """Контрольные точки независимых аудиоблоков."""
 from hashlib import sha256
 import json
+import logging
+import os
 from pathlib import Path
 
 from .artifacts import digest, event, read, write, write_text
@@ -8,6 +10,12 @@ from .artifacts import digest, event, read, write, write_text
 
 def progress(request, name, **fields):
     if "log_root" in request:
+        if os.environ.get("PROTOCALL_WORKER_LOG") == "1":
+            logger = logging.getLogger("proto_call.shared.experiment.artifacts")
+            if not logger.handlers:
+                logger.addHandler(logging.StreamHandler())
+                logger.setLevel(logging.INFO)
+                logger.propagate = False
         event(request["log_root"], request["log_context"], name, **fields)
 
 

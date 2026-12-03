@@ -1,5 +1,6 @@
 """Преобразование снимка ручной разметки Label Studio в формат ProtoCall."""
 import sys
+import logging
 from collections import defaultdict
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -57,6 +58,8 @@ def read_regions(annotation, chunk):
         if "speaker_labels" in fields:
             color = single(fields["speaker_labels"]["labels"])
             if color != speaker:
+                logging.getLogger(__name__).warning("chunk=%s start=%.3f end=%.3f speaker=%s color=%s",
+                                                    chunk["chunk_id"], start, end, speaker, color)
                 print(f"{chunk['chunk_id']} {start:.3f}–{end:.3f} с: speaker={speaker}, цвет={color}", file=sys.stderr)
         segments.append(dict(region_id=rid, start_sec=start, end_sec=end, segment_type=kind,
                              speaker_id=speaker, transcript=transcript, is_overlap=False))
@@ -131,4 +134,6 @@ def convert(args):
         temp.replace(destination)
     finally:
         temp.unlink(missing_ok=True)
-    print(f"Сохранено чанков: {len(output)}, интервалов: {sum(len(c['segments']) for c in output)}. {destination}")
+    message = f"Сохранено чанков: {len(output)}, интервалов: {sum(len(c['segments']) for c in output)}. {destination}"
+    logging.getLogger(__name__).info("%s", message)
+    print(message)

@@ -7,15 +7,17 @@ Pyannote определяет начальную активность говор
 Команды выполняются в Bash из корня проекта на Linux x86_64. Нужны uv, git, curl, ffmpeg, nvidia-smi, GPU с драйвером для CUDA 12.4 и собранный Kaldi с рецептом LibriSpeech s5. Kaldi и pyannote используются на CPU. TS-SEP и GigaAM работают на GPU последовательно. [Установка Kaldi](https://kaldi-asr.org/doc/install.html)
 
 ```bash
-PYANNOTE=configs/whisperx_pyannote/diarization
-GIGAAM=configs/gigaam_nemotron_diarization
-PROFILE=configs/ts_sep_gigaam
+PROJECT_ROOT=/home/user/Kachanov/Active/proto-call
+cd "$PROJECT_ROOT"
+PYANNOTE="$PROJECT_ROOT/configs/whisperx_pyannote/diarization"
+GIGAAM="$PROJECT_ROOT/configs/gigaam_nemotron_diarization"
+PROFILE="$PROJECT_ROOT/configs/ts_sep_gigaam"
 
 uv sync --project "$PYANNOTE" --locked --python 3.12
 uv sync --project "$GIGAAM" --locked --python 3.12
 uv sync --project "$PROFILE" --locked --python 3.11
 
-export PYTHONPATH="$PWD/source"
+export PYTHONPATH="$PROJECT_ROOT/source"
 METHOD=proto_call.methods.ts_sep_gigaam
 ```
 
@@ -37,11 +39,11 @@ tar -xzf "$DEPS/kaldi-models/0013_librispeech_v1_extractor.tar.gz" -C "$DEPS/kal
 
 export TSSEP_SOURCE="$DEPS/tssep"
 export TSSEP_RECIPE="$DEPS/tssep_data"
-export KALDI_ROOT=/absolute/path/to/compiled/kaldi
+export KALDI_ROOT="$DEPS/kaldi"
 export TSSEP_IVECTOR_EXTRACTOR="$DEPS/kaldi-models/exp/nnet3_cleaned/extractor"
 ```
 
-Подставьте путь к собранному checkout Kaldi. В `KALDI_ROOT` нужны `egs/librispeech/s5/path.sh`, `tools/config/common_path.sh` и бинарники в `src/`. Если структура архива отличается, укажите папку с `final.ie` в `TSSEP_IVECTOR_EXTRACTOR`. Пути Kaldi, экстрактора и каталога результатов должны быть без пробелов и спецсимволов. Для извлечения используется готовый i-vector extractor LibriSpeech m13. Этапы обучения и подготовка LibriCSS для этого запуска не требуются. [Модель Kaldi m13](https://kaldi-asr.org/models/m13)
+Пример ожидает собранный checkout Kaldi в `$HOME/protocall-deps/kaldi`. Если Kaldi уже установлен в другом месте, укажите его каталог в `KALDI_ROOT`. В `KALDI_ROOT` нужны `egs/librispeech/s5/path.sh`, `tools/config/common_path.sh` и бинарники в `src/`. Если структура архива отличается, укажите папку с `final.ie` в `TSSEP_IVECTOR_EXTRACTOR`. Пути Kaldi, экстрактора и каталога результатов должны быть без пробелов и спецсимволов. Для извлечения используется готовый i-vector extractor LibriSpeech m13. Этапы обучения и подготовка LibriCSS для этого запуска не требуются. [Модель Kaldi m13](https://kaldi-asr.org/models/m13)
 
 В корневом `.env` задайте `HF_TOKEN` с доступом к pyannote Community-1. При необходимости укажите `HF_ENDPOINT` и `HF_HUB_CACHE`. Вес TS-SEP берётся из закреплённой ревизии со сверкой SHA-256. Указать другой интерпретатор TS-SEP можно через `TSSEP_PYTHON`, а интерпретатор pyannote — через `--diarization-python`.
 
@@ -53,12 +55,17 @@ export TSSEP_IVECTOR_EXTRACTOR="$DEPS/kaldi-models/exp/nnet3_cleaned/extractor"
 RECORDING=meeting_001
 RUN_ID=ts_sep_001
 GPU=0
-WAV="data/interim/$RECORDING/audio_16k_mono.wav"
-RUN="data/runs/$RECORDING/ts_sep_gigaam/$RUN_ID"
+WAV="$PROJECT_ROOT/data/interim/$RECORDING/audio_16k_mono.wav"
+RUN="$PROJECT_ROOT/data/runs/$RECORDING/ts_sep_gigaam/$RUN_ID"
 
+# Выберите режим перед запуском. По умолчанию сохраняется только речевой прогноз.
+LLM_ARGS=()
+# LLM_ARGS=(--protocol --protocol-id p01)
+# LLM_ARGS=(--protocol --diarization-lm --protocol-id p01)
 uv run --project "$GIGAAM" --locked python -m "$METHOD" run \
   --recording-id "$RECORDING" --run-id "$RUN_ID" \
-  --audio "$WAV" --gpu "$GPU" --allow-download
+  --audio "$WAV" --gpu "$GPU" --allow-download \
+  --config "$PROFILE/pipeline.toml" --runs-root "$PROJECT_ROOT/data/runs" "${LLM_ARGS[@]}"
 ```
 
 - Pyannote работает на всей записи. i-векторы берутся только с одноголосых участков его разметки. Голоса с недостаточным количеством такого аудио отмечаются в артефакте. Их потеря учитывается в итоговой оценке.
@@ -69,20 +76,20 @@ uv run --project "$GIGAAM" --locked python -m "$METHOD" run \
 
 ## 3. Оценка качества
 
-??? ?????? ??????????? ?????? `annotations.json`. ??????? ?????????? ??????, ?????? ???????? ? ????????? ?????? ??? ???? ???????.
+Ручной эталон нужен на этапе оценки. Используйте один экспорт разметки и одинаковый статус чанков при сравнении методов.
 
 ```bash
-GOLD="data/processed/manual_annotations/$RECORDING/annotations.json"
+GOLD="$PROJECT_ROOT/data/processed/manual_annotations/$RECORDING/annotations.json"
 STATUS=draft
 CLIP_ID=control_001
 EVALUATION_ID=draft_001
 
 uv run --project "$GIGAAM" --locked python -m "$METHOD" transcribe-clips \
-  --run-dir "$RUN" --reference "$GOLD" --status "$STATUS" --audio-root . \
+  --run-dir "$RUN" --reference "$GOLD" --status "$STATUS" --audio-root "$PROJECT_ROOT" \
   --clip-id "$CLIP_ID" --gpu "$GPU" --allow-download
 
 uv run --project "$GIGAAM" --locked python -m "$METHOD" evaluate \
-  --run-dir "$RUN" --reference "$GOLD" --status "$STATUS" --audio-root . \
+  --run-dir "$RUN" --reference "$GOLD" --status "$STATUS" --audio-root "$PROJECT_ROOT" \
   --clip-id "$CLIP_ID" --evaluation-id "$EVALUATION_ID"
 ```
 
@@ -112,3 +119,31 @@ data/runs/<recording_id>/ts_sep_gigaam/<run_id>/
 ```
 
 Для модельных этапов сохраняются журналы в `logs/attempts/<attempt_id>/` и `performance.json`. Интервалы в прогнозе ведутся на шкале полной встречи, короткие WAV хранятся вместе со смещением и хешем в манифесте разделения. При продолжении окна с целыми WAV берутся из контрольных точек. Парная оценка с неполными пословными границами использует интервалы реплик. Если основной результат располагает пословными границами, его парный вариант по репликам выводится отдельно как `ts_sep_gigaam_paired_separated`. Нативный вывод GigaAM остаётся в артефакте ASR.
+
+## Windows PowerShell
+
+Подготовка WAV и экспорт доступны в корневом окружении. Для модельного запуска используйте Bash на Linux. После копирования каталога запуска, полного WAV, чанков и эталона можно посчитать метрики на Windows. Если с сервера также скопированы результаты контрольных клипов, добавьте `--clip-id control_001` для WER и CER.
+
+```powershell
+$ProjectRoot = 'C:\Projects\proto-call'
+Set-Location -LiteralPath $ProjectRoot
+uv sync --locked --python 3.12 --group evaluation
+
+uv run --locked --group evaluation python -m proto_call.methods.ts_sep_gigaam evaluate `
+  --run-dir "$ProjectRoot\data\runs\meeting_001\ts_sep_gigaam\ts_sep_001" `
+  --reference "$ProjectRoot\data\processed\manual_annotations\meeting_001\annotations.json" `
+  --source-audio "$ProjectRoot\data\interim\meeting_001\audio_16k_mono.wav" `
+  --audio-root "$ProjectRoot" --status draft --evaluation-id draft_win_001
+```
+
+Для генерации протокола по перенесённому запуску выполните в PowerShell следующий блок из той же корневой среды. Укажите доступный сервис Ollama в [настройках протокола](../protocol/README.md). Флаг `--diarization-lm` добавляет коррекцию голосов.
+
+```powershell
+$ProjectRoot = 'C:\Projects\proto-call'
+Set-Location -LiteralPath $ProjectRoot
+uv run --locked python -m proto_call.methods.ts_sep_gigaam postprocess `
+  --run-dir "$ProjectRoot\data\runs\meeting_001\ts_sep_gigaam\ts_sep_001" `
+  --protocol --protocol-id p01
+```
+
+[Сегментация и экспорт разметки](../segmentation/README.md)

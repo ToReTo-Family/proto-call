@@ -22,6 +22,11 @@ def main():
     parser.add_argument("--replacements", type=Path, help="JSON-словарь нормализации токенов")
     parser.add_argument("--tcpwer-collar", type=float, help="Допуск для tcpWER, секунды")
     args = parser.parse_args()
+    from ..command_logging import logged_call
+    return logged_call("evaluation", "evaluate", generate, args, parser)
+
+
+def generate(args, parser):
     inputs = [args.reference, *args.prediction, args.episodes, args.replacements]
     if any(path and path.resolve() == args.output.resolve() for path in inputs):
         parser.error("Выход должен отличаться от входных файлов")
@@ -42,6 +47,8 @@ def main():
         str(path): hashlib.sha256(path.read_bytes()).hexdigest() for path in inputs if path
     }
     args.output.parent.mkdir(parents=True, exist_ok=True)
+    import logging
+    logging.getLogger(__name__).info("methods=%s output=%s", list(predictions), args.output)
     args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False) + "\n",
                            encoding="utf-8")
 

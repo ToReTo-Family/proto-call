@@ -1,0 +1,12 @@
+url = "http://127.0.0.1:11434"
+# Для локальной выделенной GPU Ollama укажите её индекс/UUID для блокировки ProtoCall.
+# ollama_gpu = "0"
+protocol_model = "qwen2.5:14b"
+diarization_model = "diarizationlm-gemma4-12b"
+template = "data/raw/template/protocol.docx"
+prompt = "configs/protocol/prompt_ru.txt"
+publish_root = "data/processed/protocols"
+context = 16384
+output_tokens = 4096
+batch_chars = 5000
+timeout_seconds = 900

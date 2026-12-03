@@ -7,12 +7,14 @@ Nemotron сначала размечает активность говорящи
 Выполняйте команды в Bash из корня проекта на Linux x86_64. Требуются uv, Python 3.12, GPU с поддержкой CUDA 12.4, nvidia-smi и ffmpeg в PATH.
 
 ```bash
-NEMOTRON=configs/parakeet_nemotron_diarization
-PROFILE=configs/gigaam_nemotron_diarization
+PROJECT_ROOT=/home/user/Kachanov/Active/proto-call
+cd "$PROJECT_ROOT"
+NEMOTRON="$PROJECT_ROOT/configs/parakeet_nemotron_diarization"
+PROFILE="$PROJECT_ROOT/configs/gigaam_nemotron_diarization"
 uv sync --project "$NEMOTRON" --locked --python 3.12
 uv sync --project "$PROFILE" --locked --python 3.12
 
-export PYTHONPATH="$PWD/source"
+export PYTHONPATH="$PROJECT_ROOT/source"
 METHOD=proto_call.methods.gigaam_nemotron_diarization
 ```
 
@@ -26,12 +28,17 @@ METHOD=proto_call.methods.gigaam_nemotron_diarization
 RECORDING=meeting_001
 RUN_ID=gigaam_001
 GPU=0
-WAV="data/interim/$RECORDING/audio_16k_mono.wav"
-RUN="data/runs/$RECORDING/gigaam_nemotron_diarization/$RUN_ID"
+WAV="$PROJECT_ROOT/data/interim/$RECORDING/audio_16k_mono.wav"
+RUN="$PROJECT_ROOT/data/runs/$RECORDING/gigaam_nemotron_diarization/$RUN_ID"
 
+# Выберите режим перед запуском. По умолчанию сохраняется только речевой прогноз.
+LLM_ARGS=()
+# LLM_ARGS=(--protocol --protocol-id p01)
+# LLM_ARGS=(--protocol --diarization-lm --protocol-id p01)
 uv run --project "$PROFILE" --locked python -m "$METHOD" run \
   --recording-id "$RECORDING" --run-id "$RUN_ID" \
-  --audio "$WAV" --gpu "$GPU" --allow-download
+  --audio "$WAV" --gpu "$GPU" --allow-download \
+  --config "$PROFILE/pipeline.toml" --runs-root "$PROJECT_ROOT/data/runs" "${LLM_ARGS[@]}"
 ```
 
 Укажите индекс или UUID выделенной GPU. Вход — полная моно WAV 16 кГц на шкале времени разметки. Параметры диаризации совпадают с настройками метода № 2 при поставляемых конфигах. Nemotron запускается в одной сессии на всю запись и поддерживает до восьми каналов говорящих. Путь к интерпретатору Nemotron можно переопределить флагом --diarization-python. [Настройки метода](./pipeline.toml)
@@ -44,20 +51,20 @@ GigaAM получает фрагменты длительностью до 24 с
 
 ## 3. Оценка качества
 
-??? ?????? ??????????? ?????? `annotations.json`. ??????? ?????????? ??????, ?????? ???????? ? ????????? ?????? ??? ???? ???????.
+Ручной эталон нужен на этапе оценки. Используйте один экспорт разметки и одинаковый статус чанков при сравнении методов.
 
 ```bash
-GOLD="data/processed/manual_annotations/$RECORDING/annotations.json"
+GOLD="$PROJECT_ROOT/data/processed/manual_annotations/$RECORDING/annotations.json"
 STATUS=draft
 CLIP_ID=control_001
 EVALUATION_ID=draft_001
 
 uv run --project "$PROFILE" --locked python -m "$METHOD" transcribe-clips \
-  --run-dir "$RUN" --reference "$GOLD" --status "$STATUS" --audio-root . \
+  --run-dir "$RUN" --reference "$GOLD" --status "$STATUS" --audio-root "$PROJECT_ROOT" \
   --clip-id "$CLIP_ID" --gpu "$GPU" --allow-download
 
 uv run --project "$PROFILE" --locked python -m "$METHOD" evaluate \
-  --run-dir "$RUN" --reference "$GOLD" --status "$STATUS" --audio-root . \
+  --run-dir "$RUN" --reference "$GOLD" --status "$STATUS" --audio-root "$PROJECT_ROOT" \
   --clip-id "$CLIP_ID" --evaluation-id "$EVALUATION_ID"
 ```
 
@@ -83,3 +90,31 @@ data/runs/<recording_id>/gigaam_nemotron_diarization/<run_id>/
 performance.json содержит время, RTF и наблюдаемые пики памяти по этапам. metrics.json использует тот же формат, что у первого и второго методов. Результаты представлены в methods.gigaam_nemotron_diarization. Для переоценки задайте новый evaluation_id.
 
 Профиль зависимостей зафиксирован в uv.lock. Работоспособность CUDA, качество распознавания и потребление ресурсов предстоит измерить на сервере.
+
+## Windows PowerShell
+
+Подготовка WAV и экспорт доступны в корневом окружении. Для модельного запуска используйте Bash на Linux. После копирования каталога запуска, полного WAV, чанков и эталона можно посчитать метрики на Windows. Если с сервера также скопированы результаты контрольных клипов, добавьте `--clip-id control_001` для WER и CER.
+
+```powershell
+$ProjectRoot = 'C:\Projects\proto-call'
+Set-Location -LiteralPath $ProjectRoot
+uv sync --locked --python 3.12 --group evaluation
+
+uv run --locked --group evaluation python -m proto_call.methods.gigaam_nemotron_diarization evaluate `
+  --run-dir "$ProjectRoot\data\runs\meeting_001\gigaam_nemotron_diarization\gigaam_001" `
+  --reference "$ProjectRoot\data\processed\manual_annotations\meeting_001\annotations.json" `
+  --source-audio "$ProjectRoot\data\interim\meeting_001\audio_16k_mono.wav" `
+  --audio-root "$ProjectRoot" --status draft --evaluation-id draft_win_001
+```
+
+Для генерации протокола по перенесённому запуску выполните в PowerShell следующий блок из той же корневой среды. Укажите доступный сервис Ollama в [настройках протокола](../protocol/README.md). Флаг `--diarization-lm` добавляет коррекцию голосов.
+
+```powershell
+$ProjectRoot = 'C:\Projects\proto-call'
+Set-Location -LiteralPath $ProjectRoot
+uv run --locked python -m proto_call.methods.gigaam_nemotron_diarization postprocess `
+  --run-dir "$ProjectRoot\data\runs\meeting_001\gigaam_nemotron_diarization\gigaam_001" `
+  --protocol --protocol-id p01
+```
+
+[Сегментация и экспорт разметки](../segmentation/README.md)
