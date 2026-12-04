@@ -2,7 +2,7 @@
 from time import perf_counter
 
 
-def diarize(audio, weights, threads):
+def diarize(audio, weights, threads, *, hook=None):
     import torch
     # This stage runs with the separate Community-1 interpreter.
     from pyannote.audio import Pipeline  # pyright: ignore[reportMissingImports]
@@ -11,7 +11,10 @@ def diarize(audio, weights, threads):
     started = perf_counter()
     pipeline = Pipeline.from_pretrained(weights)
     load_seconds = perf_counter() - started
-    output = pipeline({"waveform": torch.from_numpy(audio).unsqueeze(0), "sample_rate": 16000})
+    output = pipeline(
+        {"waveform": torch.from_numpy(audio).unsqueeze(0), "sample_rate": 16000},
+        hook=hook,
+    )
 
     def intervals(annotation):
         return [

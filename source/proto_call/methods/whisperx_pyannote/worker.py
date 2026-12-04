@@ -23,40 +23,79 @@ def main():
     request = read(args.request)
     stage, config = request["stage"], request["config"]
     model_stage = "asr" if stage == "clips" else stage
+
     started = perf_counter()
     progress(request, "model_snapshot_started", model=config["models"][model_stage]["repo"])
     weights = snapshot(config["models"][model_stage], request["allow_download"])
     if weights.name != config["models"][model_stage]["revision"]:
         raise ValueError(f"{model_stage}: кеш вернул другую ревизию модели")
     snapshot_seconds = perf_counter() - started
+
     started = perf_counter()
     progress(request, "model_loading")
     threads = config["resources"]["cpu_threads"]
+
     if stage in {"asr", "clips"}:
         asr = load_asr(weights, threads)
         load_seconds = perf_counter() - started
         progress(request, "processing_started", load_seconds=load_seconds)
         if stage == "asr":
             windows = list(plan(request["audio_samples"], config["asr"]))
-            result = {"windows": decode_windows(asr, request, windows, "asr"), "audio_samples": request["audio_samples"]}
+            result = {
+                "windows": decode_windows(asr, request, windows, "asr"),
+                "audio_samples": request["audio_samples"],
+            }
         else:
             result = transcribe_clips(asr, request, config["asr"])
     elif stage == "alignment":
         result, load_seconds = align_recording(weights, threads, request)
     else:
-        result, load_seconds = diarize(read_audio(request["audio"]), weights, threads)
+        def report(step, _artifact, file=None, total=None, completed=None):
+            if not total or completed is None:
+                return
+
+            total = int(total)
+            completed = int(completed)
+            interval = max(1, total // 20)
+
+            if completed == total or completed % interval == 0:
+                progress(
+                    request,
+                    "diarization_progress",
+                    step=step,
+                    completed=completed,
+                    total=total,
+                )
+
+        result, load_seconds = diarize(
+            read_audio(request["audio"]),
+            weights,
+            threads,
+            hook=report,
+        )
+
     runtime: dict[str, str] = {}
-    for package in ("torch", "torchaudio", "transformers", "whisperx", "pyannote.audio", "huggingface-hub"):
+    for package in (
+        "torch", "torchaudio", "transformers", "whisperx",
+        "pyannote.audio", "huggingface-hub",
+    ):
         try:
             runtime[package] = version(package)
         except PackageNotFoundError:
             continue
+
     write(args.output, {
         **result,
-        "model": {"repo": config["models"][model_stage]["repo"], "revision": weights.name},
+        "model": {
+            "repo": config["models"][model_stage]["repo"],
+            "revision": weights.name,
+        },
         "runtime": runtime,
-        "timing": {"snapshot_seconds": snapshot_seconds, "load_seconds": load_seconds,
-                   "processing_seconds": perf_counter() - started - load_seconds},
+        "timing": {
+            "snapshot_seconds": snapshot_seconds,
+            "load_seconds": load_seconds,
+            "processing_seconds": perf_counter() - started - load_seconds,
+        },
     })
 
 

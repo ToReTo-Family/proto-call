@@ -6,10 +6,10 @@
 
 Выполняйте команды **из корня ProtoCall** на Linux x86_64. Нужны uv, NVIDIA GPU с драйвером для CUDA 12.4, команда nvidia-smi и системные библиотеки FFmpeg для TorchCodec. Укажите HF_TOKEN в корневом .env и примите условия доступа к [Community-1 на Hugging Face](https://huggingface.co/pyannote/speaker-diarization-community-1). При необходимости задайте HF_ENDPOINT там же.
 
-| Профиль uv | Где выполняется | Что запускает |
-|---|---|---|
-| configs/whisperx_pyannote | GPU, PyTorch 2.6.0 cu124 | Whisper через Transformers, выравнивание WhisperX и управление запуском. Команда оценки тоже доступна из этого профиля и работает на CPU. |
-| configs/whisperx_pyannote/diarization | CPU, PyTorch 2.8.0 | Community-1 через pyannote.audio 4.0.2. Пайплайн сам запускает интерпретатор этого окружения. |
+| Профиль uv                     | Где выполняется | Что запускает                                                                                                                                                                                                       |
+| ------------------------------------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| configs/whisperx_pyannote             | GPU, PyTorch 2.6.0 cu124      | Whisper через Transformers, выравнивание WhisperX и управление запуском. Команда оценки тоже доступна из этого профиля и работает на CPU. |
+| configs/whisperx_pyannote/diarization | CPU, PyTorch 2.8.0            | Community-1 через pyannote.audio 4.0.2. Пайплайн сам запускает интерпретатор этого окружения.                                                                               |
 
 ```bash
 PROJECT_ROOT=/home/user/Kachanov/Active/proto-call
@@ -29,7 +29,7 @@ uv sync --project "$PROFILE/diarization" --locked --python 3.12
 export PYTHONPATH="$PROJECT_ROOT/source"
 METHOD=proto_call.methods.whisperx_pyannote
 RECORDING=meeting_001
-RUN_ID=baseline_001
+RUN_ID=baseline_003
 GPU=0
 WAV="$PROJECT_ROOT/data/interim/$RECORDING/audio_16k_mono.wav"
 RUN="$PROJECT_ROOT/data/runs/$RECORDING/whisperx_pyannote/$RUN_ID"
@@ -109,13 +109,13 @@ data/runs/<recording_id>/whisperx_pyannote/<run_id>/
     └── metrics.json
 ```
 
-| Файл | Содержимое |
-|---|---|
-| stages/<этап>/result.json | Промежуточный результат. Для ASR сохраняются исходный ответ и сегменты. Для выравнивания указывается источник таймкодов. Для диаризации сохраняются обычные и эксклюзивные интервалы. |
-| prediction.json | Прогноз для общего оценщика. Для DER и перекрытий используются обычные интервалы Community-1. Текст назначается по эксклюзивной дорожке. VAD выводится из объединения обычных интервалов. |
-| performance.json | Время обработки, RTF и наблюдаемые пики памяти по этапам. |
-| evaluation/<evaluation_id>/metrics.json | Метрики качества и область оценки. Путь из примера — $RUN/evaluation/$EVALUATION_ID/metrics.json. |
-| evaluation/<evaluation_id>/manifest.json | ID запуска и оценки, хеши предсказания и разметки, выбранные чанки и параметры оценки. |
+| Файл                                 | Содержимое                                                                                                                                                                                                                                                                                                                            |
+| ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| stages/<этап>/result.json            | Промежуточный результат. Для ASR сохраняются исходный ответ и сегменты. Для выравнивания указывается источник таймкодов. Для диаризации сохраняются обычные и эксклюзивные интервалы. |
+| prediction.json                          | Прогноз для общего оценщика. Для DER и перекрытий используются обычные интервалы Community-1. Текст назначается по эксклюзивной дорожке. VAD выводится из объединения обычных интервалов.         |
+| performance.json                         | Время обработки, RTF и наблюдаемые пики памяти по этапам.                                                                                                                                                                                                                                           |
+| evaluation/<evaluation_id>/metrics.json  | Метрики качества и область оценки. Путь из примера — $RUN/evaluation/$EVALUATION_ID/metrics.json.                                                                                                                                                                                                  |
+| evaluation/<evaluation_id>/manifest.json | ID запуска и оценки, хеши предсказания и разметки, выбранные чанки и параметры оценки.                                                                                                                                                                                     |
 
 Разрешение серверных зависимостей и инференс предстоит проверить на целевой машине. Требования профилей сверены с исходными зависимостями. [PyTorch](https://pytorch.org/get-started/previous-versions/) · [WhisperX](https://github.com/m-bain/whisperX/blob/v3.4.2/pyproject.toml) · [pyannote.audio](https://github.com/pyannote/pyannote-audio/blob/4.0.2/pyproject.toml)
 
