@@ -2,7 +2,7 @@
 import re
 from math import isfinite
 
-from ...shared.experiment.blocks import block_result
+from ...shared.experiment.blocks import block_result, processing_units
 from .segmentation import RATE, interval_audio
 
 
@@ -44,7 +44,7 @@ def align(aligner, path, sample_count, asr_result, language, request):
     if sample_count != asr_result["audio_samples"]:
         raise ValueError("Длина входного WAV отличается от этапа ASR")
     blocks = []
-    for block in asr_result["blocks"]:
+    for block in processing_units(request, asr_result["blocks"], "Выравнивание блоков", "блоков"):
         result = {**block, "native_words": [], "words": [], "alignment_complete": True}
         if text_tokens(block["text"]):
             def align_block():

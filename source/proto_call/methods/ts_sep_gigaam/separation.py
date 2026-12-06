@@ -8,7 +8,7 @@ from time import perf_counter
 from ...models.gigaam import MAX_SAMPLES, RATE
 from ...shared.evaluation.timeline import intersection, union
 from ...shared.experiment.artifacts import digest, read, stage_files
-from ...shared.experiment.blocks import block_result, progress
+from ...shared.experiment.blocks import block_result, processing_units, progress
 from .dependencies import RECIPE_REVISION, TSSEP_REVISION, directory
 from .segmentation import SPEAKER_SLOTS, initial_tracks, samples, windows
 
@@ -195,7 +195,7 @@ def separate(request, output):
     audio_dir.mkdir(exist_ok=True)
     with sf.SoundFile(audio) as source, torch.inference_mode():
         transform = feature_transform(model, source, plan, weights)
-        for index, window in enumerate(plan, 1):
+        for index, window in enumerate(processing_units(request, plan, "Разделение окон", "окон"), 1):
             window["unavailable_speakers"] = [name for name in window["speakers"] if name not in vectors]
             result = block_result(
                 request, f"window_{index:05d}", window,

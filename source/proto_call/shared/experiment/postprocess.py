@@ -199,6 +199,9 @@ def atomic_docx(path, content):
 
 
 def process(root, method, args):
+    terminal = getattr(args, "terminal_progress", None)
+    if terminal is not None:
+        terminal.show("Подготовка постобработки")
     state, prediction = load_run(root, method)
     recording, run_id = identifier(state["recording_id"]), identifier(state["run_id"])
     config = tomllib.loads(args.protocol_config.read_text(encoding="utf-8-sig"))
@@ -236,6 +239,8 @@ def process(root, method, args):
                 gap_note = f"Пробелы распознавания (секунды от начала встречи): {ranges}. Содержание неизвестно."
                 meta["unresolved_audio"] = gaps
             if args.diarization_lm:
+                if terminal is not None:
+                    terminal.show("Коррекция меток через DiarizationLM")
                 tick = perf_counter()
                 try:
                     with generator(config, config["diarization_model"], folder / "diarization_requests") as (rev, ask):
@@ -255,12 +260,16 @@ def process(root, method, args):
                     del revised
                 meta["diarization_seconds"] = perf_counter() - tick
                 write(manifest, meta)
+            if terminal is not None:
+                terminal.show("Сохранение расшифровки")
             rows = records(prediction["utterances"], limit // 2)
             del prediction
             write_text(folder / "transcript.md", (gap_note + "\n\n" if gaps else "") + "".join(
                 f"[{row['id']}] {row['start']:.3f}–{row['end']:.3f} с · {row['speaker']}  \n{row['text']}\n\n"
                 for row in rows))
             if args.protocol:
+                if terminal is not None:
+                    terminal.show("Генерация разбора совещания в Ollama")
                 instruction = Path(config["prompt"]).read_text(encoding="utf-8-sig")
                 if gaps:
                     instruction += "\n" + gap_note
@@ -269,6 +278,8 @@ def process(root, method, args):
                 with generator(config, config["protocol_model"], folder / "llm_requests") as (rev, ask):
                     meta["protocol_model"] = [config["protocol_model"], rev]
                     items = extract_meeting(config, template, instruction, rows, ask)
+                if terminal is not None:
+                    terminal.show("Сохранение протокола DOCX")
                 document = make_documents(template, rows, folder, items)
                 meta["protocol_seconds"] = perf_counter() - tick
                 atomic_docx(folder / "protocol.docx", document)

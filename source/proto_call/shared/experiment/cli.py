@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 
 from ..command_logging import logged_call
+from ..terminal_progress import TerminalProgress
 from .artifacts import new_id
 from .evaluation import evaluate_run, transcribe_clips
 
@@ -81,6 +82,15 @@ def main(*, method, run, worker_module, cpu_diarization=False, diarization_pytho
 
 
 def dispatch(args, parser, method, run, worker_module, comparison_predictions):
+    if args.command in {"run", "postprocess"}:
+        run_id = args.run_id if args.command == "run" else args.run_dir.name
+        with TerminalProgress(f"{method} · {run_id}") as progress:
+            args.terminal_progress = progress
+            return dispatch_command(args, parser, method, run, worker_module, comparison_predictions)
+    return dispatch_command(args, parser, method, run, worker_module, comparison_predictions)
+
+
+def dispatch_command(args, parser, method, run, worker_module, comparison_predictions):
     if args.command == "postprocess":
         if not (args.protocol or args.diarization_lm):
             parser.error("postprocess требует --protocol или --diarization-lm")

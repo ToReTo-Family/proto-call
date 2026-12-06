@@ -79,6 +79,7 @@ def read_regions(annotation, chunk):
 
 
 def convert(args):
+    progress = getattr(args, "terminal_progress", None)
     manifest = read_json(args.manifest)
     tasks = read_json(args.input)
     if not isinstance(tasks, list):
@@ -87,6 +88,8 @@ def convert(args):
     by_path = {chunk["audio_path"]: chunk for chunk in manifest["chunks"]}
     rate = single(sorted({chunk["sample_rate"] for chunk in by_path.values()}))
     output, seen = [], set()
+    if progress is not None:
+        tasks = progress.track(tasks, "Проверка разметки Label Studio", "заданий")
     for task in tasks:
         annotations = [a for a in task.get("annotations", []) if not a.get("was_cancelled") and a.get("result")]
         if not annotations:
@@ -123,6 +126,8 @@ def convert(args):
                   overlap_threshold_ms=OVERLAP_MS, chunks=output)
     if "audio_sha256" in manifest:
         result.update(audio_sha256=manifest["audio_sha256"], audio_samples=manifest["audio_samples"])
+    if progress is not None:
+        progress.show("Сохранение экспорта")
     destination = Path(args.output)
     if destination.resolve() in {Path(args.input).resolve(), Path(args.manifest).resolve()}:
         raise ValueError("Для результата нужен отдельный файл")

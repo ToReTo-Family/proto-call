@@ -45,7 +45,21 @@ def run(request):
 
     if stage == "diarization":
         with sf.SoundFile(request["audio"]) as audio:
-            result = nemotron_diarization.diarize(audio, processor, model, config["diarization"]["threshold"])
+            total = audio.frames
+            last_reported = 0
+
+            def report(completed):
+                nonlocal last_reported
+                if completed in (0, total) or completed - last_reported >= max(1, total // 100):
+                    progress(request, "progress_units", operation="Потоковая диаризация",
+                             unit="с аудио", total=total / 16000, completed=completed / 16000)
+                    last_reported = completed
+
+            report(0)
+            result = nemotron_diarization.diarize(
+                audio, processor, model, config["diarization"]["threshold"], on_progress=report,
+            )
+            progress(request, "processing_operation", operation="Сохранение интервалов спикеров")
     elif stage == "asr":
         path = request["audio"]
         result = asr.recognize(path, sf.info(path).frames, processor, model, config["asr"], request)

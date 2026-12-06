@@ -19,6 +19,15 @@ def progress(request, name, **fields):
         event(request["log_root"], request["log_context"], name, **fields)
 
 
+def processing_units(request, items, operation, unit):
+    total = len(items)
+    progress(request, "progress_units", operation=operation, unit=unit, total=total, completed=0)
+    for completed, item in enumerate(items, 1):
+        yield item
+        progress(request, "progress_units", operation=operation, unit=unit, total=total,
+                 completed=completed)
+
+
 def block_result(request, block_id, bounds, compute, *, validate=None):
     checkpoint = request.get("block_checkpoint")
     if checkpoint is None:

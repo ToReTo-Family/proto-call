@@ -4,7 +4,7 @@ from pathlib import Path
 from time import perf_counter
 
 from ...shared.experiment.artifacts import read, write
-from ...shared.experiment.blocks import block_result, progress
+from ...shared.experiment.blocks import block_result, processing_units, progress
 from .asr import decode_windows, load_asr
 from .model_snapshot import snapshot
 from .segmentation import RATE, retry_window, samples_for
@@ -76,7 +76,8 @@ def alignment_pass(windows, weights, threads, request, phase):
         return whisperx_align(spans, model, metadata, audio, "cuda", interpolate_method="ignore")
 
     results = {}
-    for entry in windows:
+    operation = "Повторное выравнивание" if phase == "retry_alignment" else "Выравнивание окон"
+    for entry in processing_units(request, windows, operation, "окон"):
         window = {k: v for k, v in entry.items() if k != "native"}
         results[window["block_id"]] = block_result(
             request, phase + "_" + window["block_id"], entry,
@@ -101,6 +102,7 @@ def align_recording(weights, threads, request):
             shifted = retry_window(window, request["audio_samples"])
             diagnostic(request, window, "retry_scheduled", reason="alignment_failed", retry=shifted)
             retry.append(shifted)
+        progress(request, "processing_operation", operation="Загрузка Whisper для повтора")
         asr_weights = snapshot(request["config"]["models"]["asr"], request["allow_download"])
         started = perf_counter()
         asr = load_asr(asr_weights, threads)

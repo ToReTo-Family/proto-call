@@ -32,7 +32,7 @@ def load_model(weights: Path, mode: str):
     return processor, model
 
 
-def diarize(audio, processor, model, threshold):
+def diarize(audio, processor, model, threshold, *, on_progress=None):
     import torch
 
     rate = processor.feature_extractor.sampling_rate
@@ -50,6 +50,8 @@ def diarize(audio, processor, model, threshold):
             output = model(**inputs, speaker_cache=state)
             state = output.speaker_cache
             logits.append(output.logits.float().cpu())
+            if on_progress is not None:
+                on_progress(audio.tell())
     frames = torch.cat(logits, dim=1)
     native = processor.extract_speaker_dict(frames, threshold=threshold)[0]
     intervals = []

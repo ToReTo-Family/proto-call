@@ -2,7 +2,7 @@
 from ...models import gigaam
 from ...shared.experiment.artifacts import read
 from ...shared.experiment.audio import read_audio
-from ...shared.experiment.blocks import block_result
+from ...shared.experiment.blocks import block_result, processing_units
 from .segmentation import recognition_plan
 
 
@@ -23,7 +23,7 @@ def recognize(model, request, settings):
     sample_count = sf.info(path).frames
     intervals = read(request["diarization"])["regular"]
     plan = recognition_plan(intervals, sample_count, settings["max_fragment_seconds"])
-    for fragment in plan:
+    for fragment in processing_units(request, plan, "Распознавание фрагментов", "фрагм."):
         fragment["native"] = block_result(
             request, fragment["fragment_id"], fragment,
             lambda: gigaam.transcribe(

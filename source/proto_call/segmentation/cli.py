@@ -3,6 +3,7 @@ import math
 import tomllib
 from pathlib import Path
 from ..shared.command_logging import logged_call
+from ..shared.terminal_progress import TerminalProgress
 
 
 def load_settings(path):
@@ -54,6 +55,12 @@ def main():
 
 
 def dispatch(args):
+    with TerminalProgress(f"Сегментация · {args.command}") as progress:
+        args.terminal_progress = progress
+        return dispatch_command(args)
+
+
+def dispatch_command(args):
     from dotenv import load_dotenv
     load_dotenv(Path(args.env), override=False)
     if args.command == "prepare":

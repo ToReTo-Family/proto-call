@@ -1,5 +1,5 @@
 """Загружает Whisper и распознаёт окна и контрольные клипы."""
-from ...shared.experiment.blocks import block_result
+from ...shared.experiment.blocks import block_result, processing_units
 from .segmentation import RATE, samples_for
 from .timestamps import diagnostic, json_native, segments
 
@@ -25,7 +25,9 @@ def transcribe(asr, audio, config, *, timestamps):
 def decode_windows(asr, request, windows, phase):
     batch_size = request["config"]["asr"]["batch_size"]
     decoded = []
-    for offset in range(0, len(windows), batch_size):
+    operation = "Повторное распознавание" if phase == "retry_asr" else "Распознавание окон"
+    offsets = range(0, len(windows), batch_size)
+    for offset in processing_units(request, offsets, operation, "батч"):
         batch = windows[offset:offset + batch_size]
 
         def decode():

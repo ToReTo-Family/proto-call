@@ -2,7 +2,7 @@
 import re
 from math import isfinite
 from ...shared.experiment.audio import read_audio
-from ...shared.experiment.blocks import block_result, progress
+from ...shared.experiment.blocks import block_result, processing_units, progress
 
 from .segmentation import RATE, block_plan
 
@@ -73,7 +73,9 @@ def decode_block(path, start, end, processor, model, request, block_id):
 
 def recognize(path, sample_count, processor, model, settings, request):
     blocks, words = [], []
-    for block_id, core_start, core_end, start, end in block_plan(sample_count, settings):
+    plan = list(block_plan(sample_count, settings))
+    for block_id, core_start, core_end, start, end in processing_units(
+            request, plan, "Распознавание блоков", "блоков"):
         result = block_result(request, block_id, [start, end],
                               lambda: decode_block(path, start, end, processor, model, request, block_id))
         blocks.append({"input_start_sample": start, "input_end_sample": end,

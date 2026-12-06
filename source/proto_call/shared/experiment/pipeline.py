@@ -80,9 +80,14 @@ def validate_prediction(prediction, recording, method, samples):
 def background_diarization(execute, *, root, context, logs, request, interpreter, gpu, args, worker, stop):
     started = perf_counter()
     event(root, context, "stage_started", parallel=True)
-    execute(request, checkpoint(root, "diarization").parent, interpreter, gpu,
-            args.cache, args.temporary_cache, worker_module=worker, run_root=root, context=context,
-            log_path=logs / "diarization.log", stop=stop)
+    try:
+        execute(request, checkpoint(root, "diarization").parent, interpreter, gpu,
+                args.cache, args.temporary_cache, worker_module=worker, run_root=root, context=context,
+                log_path=logs / "diarization.log", stop=stop)
+    except Exception as error:
+        if not stop.is_set():
+            event(root, context, "parallel_stage_failed", level="ERROR", error=str(error))
+        raise
     return perf_counter() - started
 
 
@@ -169,6 +174,9 @@ def run(args, *, method, stages, worker_module, make_prediction, code_root,
                    "input_audio_samples": info.frames}
         context = {"recording_id": recording, "method": method, "run_id": run_id,
                    "attempt_id": attempt["attempt_id"]}
+        terminal = getattr(args, "terminal_progress", None)
+        if terminal is not None:
+            terminal.follow(root / "logs" / "events.jsonl", context, stages)
         attempt_logs = root / "logs" / "attempts" / attempt["attempt_id"]
         state["attempts"].append(attempt)
         state["status"] = "running"

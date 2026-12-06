@@ -3,7 +3,7 @@ from math import isfinite
 
 from ...shared.experiment.artifacts import write
 from ...shared.experiment.audio import read_audio
-from ...shared.experiment.blocks import block_result
+from ...shared.experiment.blocks import block_result, processing_units
 from .segmentation import RATE, block_plan
 
 
@@ -97,7 +97,8 @@ def recognize(model, processor, request, settings, directory):
     if metadata.channels != 1 or metadata.samplerate != RATE or metadata.frames <= 0:
         raise ValueError(f"Ожидается непустой моно WAV 16 кГц: {path}")
     blocks = []
-    for block in block_plan(metadata.frames, settings):
+    plan = list(block_plan(metadata.frames, settings))
+    for block in processing_units(request, plan, "Распознавание и диаризация блоков", "блоков"):
         artifact = directory / "blocks" / f"{block['block_id']}.json"
         print(f"{block['block_id']}: {block['start_sample'] / RATE:.2f}–"
               f"{block['end_sample'] / RATE:.2f} с", flush=True)

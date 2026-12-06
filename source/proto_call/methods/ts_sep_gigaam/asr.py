@@ -5,7 +5,7 @@ from time import perf_counter
 from ...models import gigaam
 from ...shared.experiment.artifacts import digest, read
 from ...shared.experiment.audio import read_audio
-from ...shared.experiment.blocks import block_result
+from ...shared.experiment.blocks import block_result, processing_units
 
 
 def recognize(model, request, settings):
@@ -17,7 +17,7 @@ def recognize(model, request, settings):
     if type(compare) is not bool:
         raise ValueError("compare_mixture должен быть true или false")
     mixture_cache = {}
-    for item in fragments:
+    for item in processing_units(request, fragments, "Распознавание фрагментов", "фрагм."):
         start, end = item["start_sample"], item["end_sample"]
         path = checkpoint.parent / item["audio_file"]
         if digest(path) != item["sha256"]:

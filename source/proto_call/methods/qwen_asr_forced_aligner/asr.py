@@ -1,6 +1,6 @@
 """Распознаёт окна Qwen и отдельно проверяет короткий хвост."""
 from ...shared.experiment.audio import read_audio
-from ...shared.experiment.blocks import block_result
+from ...shared.experiment.blocks import block_result, processing_units
 from .segmentation import RATE, block_plan, interval_audio
 
 
@@ -10,7 +10,7 @@ def transcribe(model, audio, language):
 
 def recognize(model, path, sample_count, settings, request):
     blocks = list(block_plan(sample_count, settings))
-    for block in blocks:
+    for block in processing_units(request, blocks, "Распознавание блоков", "блоков"):
         block.update(block_result(request, block["block_id"], block,
                                   lambda: transcribe(model, interval_audio(path, block), settings["language"])))
         # A short last core can disappear when fallback distributes tokens across its left context.
