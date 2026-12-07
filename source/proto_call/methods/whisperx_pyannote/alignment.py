@@ -4,6 +4,7 @@ from pathlib import Path
 from time import perf_counter
 
 from ...shared.experiment.artifacts import read, write
+from ...shared.experiment.asr_review import clean_text, suspicious
 from ...shared.experiment.blocks import block_result, processing_units, progress
 from .asr import decode_windows, load_asr
 from .model_snapshot import snapshot
@@ -24,16 +25,38 @@ def verified_words(result, text, duration):
         previous = a
     return None
 
+
+def valid_timed_words(words, duration):
+    previous = 0
+    valid = []
+    for word in words:
+        start, end = word.get("start"), word.get("end")
+        if (finite(start) and finite(end) and previous <= start < end <= duration
+                and round(start * RATE) < round(end * RATE)):
+            previous = start
+            valid.append(word)
+    return valid
+
 def align_window(window, native, audio, align, request, phase):
     duration = len(audio) / RATE
     rows, issues = segments(native, duration)
     text = native["text"].strip() or " ".join(c["text"].strip() for c in native.get("chunks", [])).strip()
+    text_issues = suspicious(text)
+    if text_issues:
+        english = any(reason == "english_speech" for _, _, reason in text_issues)
+        diagnostic(request, window, phase + "_suspect_text", reason="asr_text_review",
+                   text=text, matches=text_issues)
+        if english and phase == "first":
+            return {"words": [], "status": "failed", "issues": [{"reason": "english_speech"}]}
+        text = clean_text(text, text_issues)
+        issues.append({"reason": "unresolved_english_speech" if english else "subtitle_credit_removed"})
     if issues:
         diagnostic(request, window, phase + "_invalid_segments", reason=issues[0]["reason"], issues=issues, native=native)
     if not text:
         return {"words": [], "status": "empty", "issues": issues}
     attempts = [] if issues else [("native", rows)]
     attempts.append(("whole_window", [dict(start=0.0, end=duration, text=text)]))
+    partial = None
     for mode, spans in attempts:
         try:
             aligned = align(spans, audio)
@@ -44,6 +67,10 @@ def align_window(window, native, audio, align, request, phase):
             issues.append(dict(reason=reason, mode=mode))
             diagnostic(request, window, phase + "_" + mode + "_failed", reason=reason, native=native,
                        alignment=json_native(aligned))
+            if reason == "invalid_word_time":
+                valid = valid_timed_words(aligned["word_segments"], duration)
+                if valid and (partial is None or len(valid) > len(partial)):
+                    partial = valid
             continue
         words = []
         tokens = [w["word"].casefold() for w in aligned["word_segments"]]
@@ -60,6 +87,17 @@ def align_window(window, native, audio, align, request, phase):
                        native=native, alignment=json_native(aligned))
             return dict(words=[], status="failed", issues=issues)
         return dict(words=words, status=mode, issues=issues)
+    if partial:
+        origin = window["input_start_sample"]
+        words = []
+        for word in partial:
+            a = origin + round(word["start"] * RATE)
+            b = origin + round(word["end"] * RATE)
+            if 2 * window["core_start_sample"] <= a+b < 2 * window["core_end_sample"]:
+                words.append(dict(start_sec=a/RATE, end_sec=b/RATE, transcript=word["word"],
+                                  time_source="whisperx", block_id=window["block_id"], context=["", ""]))
+        if words:
+            return dict(words=words, status="partial", issues=issues)
     return dict(words=[], status="failed", issues=issues)
 
 
@@ -73,7 +111,7 @@ def alignment_pass(windows, weights, threads, request, phase):
     load_seconds = perf_counter() - started
 
     def align(spans, audio):
-        return whisperx_align(spans, model, metadata, audio, "cuda", interpolate_method="ignore")
+        return whisperx_align(spans, model, metadata, audio, "cuda", interpolate_method="nearest")
 
     results = {}
     operation = "Повторное выравнивание" if phase == "retry_alignment" else "Выравнивание окон"
@@ -103,7 +141,9 @@ def align_recording(weights, threads, request):
             diagnostic(request, window, "retry_scheduled", reason="alignment_failed", retry=shifted)
             retry.append(shifted)
         progress(request, "processing_operation", operation="Загрузка Whisper для повтора")
-        asr_weights = snapshot(request["config"]["models"]["asr"], request["allow_download"])
+        prepared = request.get("prepared_models", {}).get("asr")
+        asr_weights = Path(prepared) if prepared else snapshot(
+            request["config"]["models"]["asr"], request["allow_download"])
         started = perf_counter()
         asr = load_asr(asr_weights, threads)
         load_seconds += perf_counter() - started
@@ -122,13 +162,18 @@ def align_recording(weights, threads, request):
                            reason="retry_without_verified_core_words", native=entry["native"], issues=result["issues"])
             results[key] = result
 
-    gaps, words = [], []
+    gaps, words, partial_windows = [], [], []
     for entry in windows:
         key = entry["block_id"]
         result = results[key]
         if result["status"] == "unresolved":
             gaps.append(dict(block_id=key, start_sec=entry["core_start_sample"]/RATE,
                              end_sec=entry["core_end_sample"]/RATE))
+        elif result["status"] == "partial" or any(
+                issue["reason"] == "unresolved_english_speech" for issue in result["issues"]):
+            partial_windows.append(key)
+            progress(request, "window_partially_aligned", level="WARNING", block_id=key,
+                     verified_words=len(result["words"]))
         elif result["issues"] or key in retry_ids:
             progress(request, "window_recovered", block_id=key, mode=result["status"],
                      after_retry=key in retry_ids, core_start_sample=entry["core_start_sample"],
@@ -140,7 +185,8 @@ def align_recording(weights, threads, request):
                 continue
             words.append(word)
     summary = dict(problem_windows=len(problems), retry_windows=len(pending),
-                   recovered_windows=len(problems)-len(gaps), unresolved=gaps,
+                   recovered_windows=len(problems)-len(gaps)-len(partial_windows), unresolved=gaps,
+                   partial_windows=partial_windows,
                    unresolved_seconds=sum(g["end_sec"]-g["start_sec"] for g in gaps))
     write(Path(request["log_root"]) / "logs/asr_diagnostics/summary.json", summary)
     progress(request, "alignment_summary", **summary)

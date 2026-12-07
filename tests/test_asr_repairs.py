@@ -1,0 +1,89 @@
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from proto_call.methods.parakeet_nemotron_diarization.asr import repair_word_times, timed_words
+from proto_call.methods.parakeet_nemotron_diarization.repair import retry
+from proto_call.methods.whisperx_pyannote.alignment import align_window
+from proto_call.shared.experiment.artifacts import write
+from proto_call.shared.experiment.asr_review import review_prediction, suspicious
+from proto_call.shared.experiment.model_cache import missing_files
+from proto_call.shared.experiment.resources import execute
+
+
+class ASRRepairsTest(unittest.TestCase):
+    def test_removes_confirmed_phrase_without_dropping_product_names(self):
+        source = {"utterances": [{"start_sec": 1, "end_sec": 5, "speaker_id": "s1",
+                                  "transcript": "Открой Excel и DocsVision. Субтитры сделал DimaTorzok."},
+                                 {"start_sec": 5, "end_sec": 7, "speaker_id": "s1",
+                                  "transcript": "What should I talk about?"}]}
+        result = review_prediction(source)
+        self.assertEqual(result["utterances"][0]["transcript"], "Открой Excel и DocsVision.")
+        self.assertEqual(len(result["utterances"]), 1)
+        self.assertEqual([x["status"] for x in result["asr_review"]], ["removed", "unresolved"])
+        self.assertEqual(len(source["utterances"]), 2)
+        self.assertFalse(suspicious("Был запрос NIR-123 для DocsVision и Microsoft Excel."))
+        self.assertTrue(suspicious("Yeah."))
+
+    def test_zero_duration_subtoken_preserves_valid_word_time(self):
+        tokens = [dict(token="про", start=0.1, end=0.1),
+                  dict(token="ект", start=0.1, end=0.3),
+                  dict(token=" в", start=0.4, end=0.4),
+                  dict(token=" срок", start=0.5, end=0.8)]
+        words, unresolved = repair_word_times(list(timed_words("проект в срок", tokens, 1)), 1)
+        self.assertFalse(unresolved)
+        self.assertEqual([word["time_source"] for word in words],
+                         ["parakeet_tdt", "parakeet_local_interpolation", "parakeet_tdt"])
+        self.assertEqual((words[0]["start_sec"], words[0]["end_sec"]), (0.1, 0.3))
+
+    @patch("proto_call.methods.parakeet_nemotron_diarization.repair.decode", return_value=("Обсудим сроки", []))
+    @patch("proto_call.methods.parakeet_nemotron_diarization.repair.read_audio")
+    def test_suspect_speech_reuses_loaded_parakeet(self, read_audio, decode):
+        processor, model = object(), object()
+        result = {
+            "native": [{"core_start_sample": 0, "core_end_sample": 16000}],
+            "words": [{"transcript": "Yeah.", "start_sec": 0.2, "end_sec": 0.8}],
+        }
+        request = {"config": {"asr": {}}, "audio_samples": 16000, "audio": "meeting.wav"}
+        candidates = retry(result, request, processor, model, {"repo": "nvidia/parakeet", "revision": "test"})
+        read_audio.assert_called_once_with("meeting.wav", 0, 16000)
+        decode.assert_called_once_with(read_audio.return_value, processor, model)
+        self.assertEqual(candidates[0]["candidate"], "Обсудим сроки")
+        self.assertEqual(candidates[0]["status"], "needs_review")
+        self.assertEqual(result["words"][0]["transcript"], "Yeah.")
+
+    @patch("proto_call.methods.whisperx_pyannote.alignment.diagnostic")
+    def test_whisper_keeps_valid_words_from_partial_alignment(self, diagnostic):
+        window = {"input_start_sample": 0, "core_start_sample": 0, "core_end_sample": 16000,
+                  "block_id": "w1"}
+        native = {"text": "один два", "chunks": [{"text": "один два", "timestamp": (0, 1)}]}
+        aligned = {"word_segments": [{"word": "один", "start": 0.1, "end": 0.3}, {"word": "два"}]}
+        result = align_window(window, native, [0] * 16000, lambda *_: aligned, {}, "first")
+        self.assertEqual(result["status"], "partial")
+        self.assertEqual([word["transcript"] for word in result["words"]], ["один"])
+
+    def test_incomplete_shard_index(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            write(path / "config.json", {})
+            write(path / "model.safetensors.index.json", {"weight_map": {"a": "x.safetensors", "b": "y.safetensors"}})
+            (path / "x.safetensors").write_bytes(b"x")
+            self.assertEqual(missing_files(path, {"repo": "test/model"}), ["y.safetensors"])
+
+    @patch("proto_call.shared.experiment.resources.gpu_lock")
+    @patch("proto_call.shared.experiment.resources.prepare_model", side_effect=RuntimeError("missing tokenizer"))
+    @patch("proto_call.shared.experiment.resources.preflight")
+    def test_bad_snapshot_fails_before_gpu_lock(self, preflight, prepare, gpu_lock):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            request = {"stage": "asr", "allow_download": False, "config": {
+                "resources": {"sample_interval_seconds": 1},
+                "models": {"asr": {"repo": "test/model", "revision": "a" * 40}},
+            }}
+            with self.assertRaisesRegex(RuntimeError, "missing tokenizer"):
+                execute(request, root / "stage", "python", "0", root, False,
+                        worker_module="test", run_root=root, context={"stage": "asr"},
+                        log_path=root / "logs/asr.log")
+            gpu_lock.assert_not_called()
+            prepare.assert_called_once()

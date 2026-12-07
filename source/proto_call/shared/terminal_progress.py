@@ -152,6 +152,8 @@ class TerminalProgress:
             self.display(stage, "Запуск рабочего процесса")
         elif event == "model_snapshot_started":
             self.display(stage, f"Поиск или скачивание модели {record['model']}")
+        elif event == "model_snapshot_ready":
+            self.display(stage, "Проверка ресурсов и блокировки GPU")
         elif event == "model_loading":
             self.display(stage, "Загрузка модели")
         elif event == "processing_started":
@@ -179,6 +181,9 @@ class TerminalProgress:
             self.write(f"{len(self.finished)}/{len(self.expected)} · {stage} · {status}")
         elif event == "alignment_summary" and record.get("unresolved"):
             self.write(f"{stage} · неразрешённых окон: {len(record['unresolved'])}")
+        elif event == "asr_review_completed":
+            self.write(f"Проверка текста · удалено вставок: {record['removed']} · "
+                       f"нерешённых фрагментов: {record['unresolved']} · {record['artifact']}")
         elif event == "parallel_stage_failed":
             log = path.parent / "attempts" / record["attempt_id"] / f"{key}.log"
             self.close(stage)

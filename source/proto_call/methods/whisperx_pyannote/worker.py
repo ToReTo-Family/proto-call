@@ -26,7 +26,8 @@ def main():
 
     started = perf_counter()
     progress(request, "model_snapshot_started", model=config["models"][model_stage]["repo"])
-    weights = snapshot(config["models"][model_stage], request["allow_download"])
+    prepared = request.get("prepared_models", {}).get(model_stage)
+    weights = Path(prepared) if prepared else snapshot(config["models"][model_stage], request["allow_download"])
     if weights.name != config["models"][model_stage]["revision"]:
         raise ValueError(f"{model_stage}: кеш вернул другую ревизию модели")
     snapshot_seconds = perf_counter() - started

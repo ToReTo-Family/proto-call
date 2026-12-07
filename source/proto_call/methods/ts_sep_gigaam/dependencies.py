@@ -23,7 +23,10 @@ def revision(folder):
 def require_revision(folder, expected):
     if revision(folder) != expected:
         raise ValueError(f"{folder}: нужен commit {expected}")
-    subprocess.run(["git", "-C", str(folder), "diff", "--quiet", "HEAD", "--"], check=True)
+    result = subprocess.run(["git", "-C", str(folder), "diff", "--quiet", "HEAD", "--"], check=False)
+    if result.returncode == 1:
+        raise ValueError(f"{folder}: файлы отличаются от закреплённого commit {expected}")
+    result.check_returncode()
 
 
 def assets():
@@ -51,7 +54,10 @@ def fingerprint():
     if cmvn_marker.is_file():
         inputs.append(cmvn_marker)
     for path in inputs:
-        if not path.is_file():
-            raise ValueError(f"Файл Kaldi или i-vector extractor отсутствует: {path}")
+        if not path.is_file() or not path.stat().st_size:
+            raise ValueError(f"Файл Kaldi или i-vector extractor отсутствует или пуст: {path}")
+    for path in (kaldi / name for name in kaldi_files[:2]):
+        if not os.access(path, os.X_OK):
+            raise ValueError(f"У программы Kaldi нет права на выполнение: {path}")
     return {"tssep_commit": TSSEP_REVISION, "recipe_commit": RECIPE_REVISION,
             "kaldi_commit": revision(kaldi), "files": {path.name: digest(path) for path in inputs}}

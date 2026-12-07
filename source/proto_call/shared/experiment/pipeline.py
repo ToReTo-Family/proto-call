@@ -13,6 +13,7 @@ from threading import Event
 
 from .artifacts import (digest, event, identifier, new_id, read, run_lock, stage_files,
                         timestamp, validate_result, write, write_text)
+from .asr_review import review_prediction
 
 
 def runtime_signature(interpreter):
@@ -28,16 +29,23 @@ def runtime_signature(interpreter):
 
 def pin_models(models, cache, allow_download):
     from huggingface_hub import hf_hub_download
+    from huggingface_hub.errors import LocalEntryNotFoundError
 
     pinned = {}
     for stage, model in models.items():
         revision = model["revision"]
         if not re.fullmatch(r"[a-f0-9]{40}", revision):
             filename = model.get("config_file", "config.json")
-            path = hf_hub_download(
-                model["repo"], filename, revision=revision, cache_dir=cache,
-                token=os.getenv("HF_TOKEN") or None, local_files_only=not allow_download,
-            )
+            options = dict(revision=revision, cache_dir=cache, token=os.getenv("HF_TOKEN") or None)
+            try:
+                try:
+                    path = hf_hub_download(model["repo"], filename, local_files_only=True, **options)
+                except LocalEntryNotFoundError:
+                    if not allow_download:
+                        raise
+                    path = hf_hub_download(model["repo"], filename, local_files_only=False, **options)
+            except Exception as error:
+                raise RuntimeError(f"{stage}: {model['repo']}@{revision}/{filename}, кеш {cache}: {error}") from error
             revision = Path(path).parent.name
         if not re.fullmatch(r"[a-f0-9]{40}", revision):
             raise ValueError(f"{stage}: не удалось зафиксировать commit SHA модели")
@@ -299,6 +307,19 @@ def run(args, *, method, stages, worker_module, make_prediction, code_root,
                 raise ValueError("Исходный WAV изменился во время запуска")
             prediction = read(checkpoint(root, "attribution"))
             write(root / "prediction.json", prediction)
+            reviewed = review_prediction(prediction)
+            write(root / "prediction.cleaned.json", reviewed)
+            issues = reviewed["asr_review"]
+            if issues:
+                write(root / "logs/asr_review.json", issues)
+                event(root, stage_context, "asr_review_completed", level="WARNING",
+                      removed=sum(item["status"] == "removed" for item in issues),
+                      unresolved=sum(item["status"] == "unresolved" for item in issues),
+                      artifact="logs/asr_review.json")
+            asr_path = checkpoint(root, "asr")
+            if method == "parakeet_nemotron_diarization" and asr_path.is_file():
+                if repairs := read(asr_path).get("repair_candidates"):
+                    write(root / "logs/asr_repair_candidates.json", repairs)
             write_text(root / "transcript.txt", "".join(
                 f"[{turn['start_sec']:.3f}–{turn['end_sec']:.3f}] "
                 f"{turn['speaker_id']} {turn['transcript']}\n" for turn in prediction["utterances"]

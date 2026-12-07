@@ -32,7 +32,7 @@ def run(request, directory):
 
     started = perf_counter()
     progress(request, "model_snapshot_started", model=model_info["repo"])
-    weights = Path(snapshot_download(
+    weights = Path(request.get("prepared_models", {}).get("asr") or snapshot_download(
         model_info["repo"], revision=model_info["revision"], token=os.getenv("HF_TOKEN") or None,
         local_files_only=not request["allow_download"],
         allow_patterns=["*.json", "*.safetensors", "*.model", "*.txt", "*.jinja", "*.tiktoken"],

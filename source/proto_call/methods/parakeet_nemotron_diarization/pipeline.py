@@ -13,5 +13,5 @@ def run(args):
         args, method=METHOD, stages=("asr", "diarization", "attribution"),
         worker_module=f"{__package__}.worker", make_prediction=make_prediction,
         code_root=Path(__file__).parent.resolve(),
-        extra_code_paths=(Path(nemotron_diarization.__file__).resolve(), Path(attribution.__file__).resolve(),),
+        extra_code_paths=(Path(nemotron_diarization.__file__).resolve(), Path(attribution.__file__).resolve()),
     )

@@ -10,10 +10,14 @@ def load_asr(path, threads):
     from transformers import pipeline  # pyright: ignore[reportMissingImports]
 
     torch.set_num_threads(threads)
-    return pipeline(
+    asr = pipeline(
         "automatic-speech-recognition", model=str(path), device=0,
         torch_dtype=torch.float16, model_kwargs={"use_safetensors": True},
     )
+    asr.model.config.forced_decoder_ids = None
+    asr.generation_config.forced_decoder_ids = None
+    asr.generation_config.condition_on_prev_tokens = False
+    return asr
 
 def transcribe(asr, audio, config, *, timestamps):
     return asr(

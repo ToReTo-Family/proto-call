@@ -10,6 +10,7 @@ from ...models import nemotron_diarization
 from ...shared.experiment.artifacts import read, write
 from ...shared.experiment.audio import read_audio
 from ...shared.experiment.blocks import progress
+from ...shared.experiment.asr_review import suspicious
 from . import asr
 
 
@@ -25,7 +26,7 @@ def run(request):
         raise RuntimeError("CUDA недоступна выбранному интерпретатору PyTorch")
     started = perf_counter()
     progress(request, "model_snapshot_started", model=model_info["repo"])
-    weights = Path(snapshot_download(
+    weights = Path(request.get("prepared_models", {}).get(("asr" if stage == "clips" else stage)) or snapshot_download(
         model_info["repo"], revision=model_info["revision"], token=os.getenv("HF_TOKEN") or None,
         local_files_only=not request["allow_download"],
         allow_patterns=["*.json", "*.safetensors", "tokenizer.model", "spiece.model", "vocab.*", "merges.txt"],
@@ -63,11 +64,22 @@ def run(request):
     elif stage == "asr":
         path = request["audio"]
         result = asr.recognize(path, sf.info(path).frames, processor, model, config["asr"], request)
+        if config["asr"].get("retry_suspect_speech", True):
+            from .repair import retry
+            try:
+                result["repair_candidates"] = retry(result, request, processor, model, model_info)
+            except Exception as error:
+                progress(request, "asr_repair_unavailable", level="WARNING", reason=str(error))
     else:
         clips = {}
         for clip in request["clips"]:
             audio = read_audio(clip["audio_path"], clip["start_sample"], clip["end_sample"])
-            clips[clip["key"]], _ = asr.decode(audio, processor, model)
+            text, _ = asr.decode(audio, processor, model)
+            clips[clip["key"]] = text
+            if matches := suspicious(text):
+                progress(request, "clip_suspect_text", level="WARNING", clip=clip["key"],
+                         start_sample=clip["start_sample"], end_sample=clip["end_sample"],
+                         matches=[{"text": text[a:b], "reason": reason} for a, b, reason in matches])
         result = {"clip_asr": clips}
     torch.cuda.synchronize()
     result["model"] = {"repo": model_info["repo"], "revision": weights.name}

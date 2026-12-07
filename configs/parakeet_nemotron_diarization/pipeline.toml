@@ -9,6 +9,9 @@ revision = "main"
 [asr]
 core_seconds = 24
 context_seconds = 3
+# Варианты повторного распознавания той же моделью сохраняются для проверки.
+retry_suspect_speech = true
+repair_limit = 12
 
 [diarization]
 streaming_mode = "low_latency"

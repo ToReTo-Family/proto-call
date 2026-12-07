@@ -176,7 +176,7 @@ def separate(request, output):
 
     started = perf_counter()
     progress(request, "model_snapshot_started", model=MODEL["repo"])
-    weights = Path(snapshot_download(
+    weights = Path(request.get("prepared_models", {}).get("separation") or snapshot_download(
         MODEL["repo"], revision=MODEL["revision"],
         token=os.getenv("HF_TOKEN") or None, local_files_only=not request["allow_download"],
         allow_patterns=["ckpt_77_62000.pth", "feature_statistics.json"],

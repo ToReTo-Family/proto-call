@@ -15,6 +15,7 @@ import psutil
 
 from ..command_logging import worker_log
 from .artifacts import event, new_id, read, run_lock, stage_files, validate_result, verify_stage_coverage, write
+from .model_cache import GIGAAM, prepare_model
 
 GIB = 1024 ** 3
 
@@ -142,50 +143,33 @@ def execute(request, directory, interpreter, gpu, cache, temporary_cache, *, wor
     output = directory / "result.json"
     log_path.parent.mkdir(parents=True, exist_ok=True)
     try:
-        with gpu_lock(gpu), TemporaryDirectory(prefix="protocall-model-", dir=cache) as temporary:
-            stats["preflight"] = preflight(request, gpu, directory, cache)
-            event(run_root, context, "preflight_passed", resources=stats["preflight"])
-            env = os.environ.copy()
-            env["CUDA_VISIBLE_DEVICES"] = stats["preflight"].get("gpu", {}).get("uuid", "")
-            env["HF_HUB_OFFLINE"] = "0" if request["allow_download"] else "1"
-            env["HF_HUB_DISABLE_TELEMETRY"] = "1"
-            env["PYTHONUNBUFFERED"] = "1"
-            env["PROTOCALL_WORKER_LOG"] = "1"
-            env["HF_HUB_CACHE"] = temporary if temporary_cache else str(cache)
-            if temporary_cache:
-                env["HF_XET_CACHE"] = str(Path(temporary) / "xet")
-                env["HF_MODULES_CACHE"] = str(Path(temporary) / "modules")
-            request_path = directory / "request.json"
-            write(request_path, {**request, "log_root": str(run_root), "log_context": context})
-            command = [str(interpreter), "-m", worker_module, str(request_path), str(candidate)]
-            with worker_log(log_path, run_root, context) as log:
-                with subprocess.Popen(command, env=env, stdout=log, stderr=subprocess.STDOUT,
-                                      start_new_session=True) as child, cancellation(child):
-                    event(run_root, context, "worker_started", pid=child.pid)
-                    deadline = perf_counter() + timeout
-                    while child.poll() is None:
-                        if stop is not None and stop.is_set():
-                            raise InterruptedError("Параллельная ветка отменена")
-                        observe(child, gpu, stats)
-                        remaining = deadline - perf_counter()
-                        if remaining <= 0:
-                            event(run_root, context, "worker_timeout", level="ERROR", timeout_seconds=timeout)
-                            raise TimeoutError(f"Модельный этап превысил лимит {timeout} с. См. {log_path}")
-                        try:
-                            child.wait(timeout=min(stats["sampling_seconds"], remaining))
-                        except subprocess.TimeoutExpired:
-                            continue
-            event(run_root, context, "worker_exited", returncode=child.returncode)
-            if child.returncode == 42:
-                raise InsufficientResources(f"Этап остановился с кодом {child.returncode}. См. {log_path}")
-            if child.returncode or not candidate.is_file():
-                raise RuntimeError(f"Этап завершился с кодом {child.returncode}. См. {log_path}")
-            result = validate_result(read(candidate), request["stage"])
-            verify_stage_coverage(result, request)
-            stage_files(candidate, request["stage"], result)
-            event(run_root, context, "worker_timing", timing=result["timing"])
-            candidate.replace(output)
-        stats["status"] = "completed"
+        cache_context = TemporaryDirectory(prefix="protocall-model-", dir=cache) if temporary_cache else nullcontext(cache)
+        with cache_context as model_cache:
+            preflight(request, None, directory, model_cache)
+            config = request["config"]
+            model_stage = "asr" if request["stage"] == "clips" else request["stage"]
+            models = config.get("models", {})
+            model = models.get(model_stage)
+            prepared = {}
+            if model is not None:
+                if model["repo"] == GIGAAM and shutil.which("ffmpeg") is None:
+                    raise RuntimeError("GigaAM требует ffmpeg в PATH")
+                event(run_root, context, "model_snapshot_started", model=model["repo"],
+                      revision=model["revision"], cache=str(model_cache))
+                snapshot_started = perf_counter()
+                prepared[model_stage] = str(prepare_model(model, model_cache, request["allow_download"]))
+                if model_stage == "alignment" and worker_module.endswith("whisperx_pyannote.worker"):
+                    prepared["asr"] = str(prepare_model(models["asr"], model_cache, request["allow_download"]))
+                stats["snapshot_seconds"] = perf_counter() - snapshot_started
+                event(run_root, context, "model_snapshot_ready", model=model["repo"],
+                      duration_s=stats["snapshot_seconds"])
+            if stop is not None and stop.is_set():
+                raise InterruptedError("Параллельная ветка отменена")
+            return _execute_worker(
+                {**request, "prepared_models": prepared}, directory, interpreter, gpu, Path(model_cache),
+                temporary_cache, worker_module, run_root, context, log_path, stop,
+                timeout, stats, candidate, output,
+            )
     except InsufficientResources as error:
         stats.update(status="stopped_insufficient_resources", error=str(error))
         event(run_root, context, "stage_stopped", level="ERROR", reason=error.reason,
@@ -199,4 +183,53 @@ def execute(request, directory, interpreter, gpu, cache, temporary_cache, *, wor
         stats["wall_seconds"] = perf_counter() - started
         write(directory / "performance.json", stats)
         write(log_path.with_suffix(".performance.json"), stats)
+
+
+def _execute_worker(request, directory, interpreter, gpu, cache, temporary_cache,
+                    worker_module, run_root, context, log_path, stop, timeout,
+                    stats, candidate, output):
+    with gpu_lock(gpu):
+        stats["preflight"] = preflight(request, gpu, directory, cache)
+        event(run_root, context, "preflight_passed", resources=stats["preflight"])
+        env = os.environ.copy()
+        env["CUDA_VISIBLE_DEVICES"] = stats["preflight"].get("gpu", {}).get("uuid", "")
+        env["HF_HUB_OFFLINE"] = "1" if request["prepared_models"] or not request["allow_download"] else "0"
+        env["HF_HUB_DISABLE_TELEMETRY"] = "1"
+        env["PYTHONUNBUFFERED"] = "1"
+        env["PROTOCALL_WORKER_LOG"] = "1"
+        env["HF_HUB_CACHE"] = str(cache)
+        if temporary_cache:
+            env["HF_XET_CACHE"] = str(cache / "xet")
+            env["HF_MODULES_CACHE"] = str(cache / "modules")
+        request_path = directory / "request.json"
+        write(request_path, {**request, "log_root": str(run_root), "log_context": context})
+        command = [str(interpreter), "-m", worker_module, str(request_path), str(candidate)]
+        with worker_log(log_path, run_root, context) as log:
+            with subprocess.Popen(command, env=env, stdout=log, stderr=subprocess.STDOUT,
+                                  start_new_session=True) as child, cancellation(child):
+                event(run_root, context, "worker_started", pid=child.pid)
+                deadline = perf_counter() + timeout
+                while child.poll() is None:
+                    if stop is not None and stop.is_set():
+                        raise InterruptedError("Параллельная ветка отменена")
+                    observe(child, gpu, stats)
+                    remaining = deadline - perf_counter()
+                    if remaining <= 0:
+                        event(run_root, context, "worker_timeout", level="ERROR", timeout_seconds=timeout)
+                        raise TimeoutError(f"Модельный этап превысил лимит {timeout} с. См. {log_path}")
+                    try:
+                        child.wait(timeout=min(stats["sampling_seconds"], remaining))
+                    except subprocess.TimeoutExpired:
+                        continue
+        event(run_root, context, "worker_exited", returncode=child.returncode)
+        if child.returncode == 42:
+            raise InsufficientResources(f"Этап остановился с кодом {child.returncode}. См. {log_path}")
+        if child.returncode or not candidate.is_file():
+            raise RuntimeError(f"Этап завершился с кодом {child.returncode}. См. {log_path}")
+        result = validate_result(read(candidate), request["stage"])
+        verify_stage_coverage(result, request)
+        stage_files(candidate, request["stage"], result)
+        event(run_root, context, "worker_timing", timing=result["timing"])
+        candidate.replace(output)
+    stats["status"] = "completed"
     return output

@@ -14,5 +14,6 @@ def make_prediction(root, recording, config):
         "recording_id": recording, "method": METHOD,
         "diarization": intervals, "words": assigned, "utterances": utterances,
         "asr_quality": {"interpolated_words": sum(
-            word["time_source"] == "parakeet_block_interpolation" for word in assigned)},
+            word["time_source"] in {"parakeet_block_interpolation", "parakeet_local_interpolation"}
+            for word in assigned)},
     })

@@ -32,7 +32,7 @@ def run(request, *, recognize_fragments=None):
         raise RuntimeError("CUDA недоступна выбранному интерпретатору PyTorch")
     started = perf_counter()
     progress(request, "model_snapshot_started", model=model_info["repo"])
-    weights = Path(snapshot_download(
+    weights = Path(request.get("prepared_models", {}).get("asr") or snapshot_download(
         gigaam.REPO, revision=gigaam.REVISION, token=os.getenv("HF_TOKEN") or None,
         local_files_only=not request["allow_download"],
         allow_patterns=["config.json", "modeling_gigaam.py", "*.safetensors",

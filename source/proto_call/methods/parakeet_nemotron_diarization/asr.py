@@ -34,7 +34,7 @@ def timed_words(text, tokens, duration):
     previous_start = 0
     for token in tokens:
         start, end = token["start"], token["end"]
-        if not (isfinite(start) and isfinite(end) and previous_start <= start < end <= duration):
+        if not (isfinite(start) and isfinite(end) and previous_start <= start <= end <= duration):
             raise ValueError("Некорректный исходный таймкод токена Parakeet")
         previous_start = start
         for char in token["token"]:
@@ -50,10 +50,32 @@ def timed_words(text, tokens, duration):
         cursor += len(word)
         start = round(offsets[0][0] * RATE)
         end = round(max(b for _, b in offsets) * RATE)
-        if end <= start:
-            raise ValueError("Интервал слова Parakeet короче одного отсчёта")
         yield {"start_sec": start / RATE, "end_sec": end / RATE,
                "transcript": word, "time_source": "parakeet_tdt"}
+
+
+def repair_word_times(words, duration):
+    """Interpolate runs of point timestamps between the surviving word anchors."""
+    cursor = 0
+    unresolved = []
+    while cursor < len(words):
+        if words[cursor]["end_sec"] > words[cursor]["start_sec"]:
+            cursor += 1
+            continue
+        first = cursor
+        while cursor < len(words) and words[cursor]["end_sec"] == words[cursor]["start_sec"]:
+            cursor += 1
+        left = round((words[first - 1]["end_sec"] if first else 0) * RATE)
+        right = round((words[cursor]["start_sec"] if cursor < len(words) else duration) * RATE)
+        count = cursor - first
+        if right - left < count:
+            unresolved.extend(words[first:cursor])
+            continue
+        for offset, word in enumerate(words[first:cursor]):
+            word.update(start_sec=(left + (right-left)*offset//count) / RATE,
+                        end_sec=(left + (right-left)*(offset+1)//count) / RATE,
+                        time_source="parakeet_local_interpolation")
+    return [word for word in words if word["end_sec"] > word["start_sec"]], unresolved
 
 
 def decode_block(path, start, end, processor, model, request, block_id):
@@ -68,6 +90,13 @@ def decode_block(path, start, end, processor, model, request, block_id):
         width = duration / max(1, len(pieces))
         words = [{"start_sec": i * width, "end_sec": (i + 1) * width, "transcript": word,
                   "time_source": "parakeet_block_interpolation"} for i, word in enumerate(pieces)]
+    else:
+        words, unresolved = repair_word_times(words, duration)
+        inferred = sum(word["time_source"] == "parakeet_local_interpolation" for word in words)
+        if inferred or unresolved:
+            progress(request, "block_word_timing_repaired", level="WARNING", block_id=block_id,
+                     input_start_sample=start, input_end_sample=end,
+                     interpolated_words=inferred, unresolved_words=len(unresolved))
     return {"text": text, "tokens": tokens, "words": words}
 
 
