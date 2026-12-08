@@ -9,7 +9,7 @@ import subprocess
 from contextlib import contextmanager, nullcontext
 from tempfile import TemporaryDirectory, gettempdir
 from threading import current_thread, main_thread
-from time import perf_counter
+from time import monotonic, perf_counter
 
 import psutil
 
@@ -66,17 +66,29 @@ def preflight(request, gpu, root, cache):
 def observe(process, gpu, peaks):
     try:
         parent = psutil.Process(process.pid)
-        pids = {parent.pid, *(child.pid for child in parent.children(recursive=True))}
+        processes = [parent, *parent.children(recursive=True)]
     except psutil.NoSuchProcess:
         return
-    rss = 0
-    for pid in pids:
+    rss, cpu_times = 0, {}
+    for member in processes:
         try:
-            rss += psutil.Process(pid).memory_info().rss
+            with member.oneshot():
+                rss += member.memory_info().rss
+                cpu = member.cpu_times()
+                cpu_times[member.pid, member.create_time()] = cpu.user + cpu.system
         except psutil.Error:
             continue
+    sampled_at = monotonic()
+    previous = peaks.get("_cpu_sample")
+    if previous is not None and sampled_at > previous[0]:
+        elapsed = sampled_at - previous[0]
+        used = sum(max(0.0, total - previous[1].get(key, total)) for key, total in cpu_times.items())
+        peaks["peak_cpu_percent"] = max(peaks["peak_cpu_percent"] or 0, 100 * used / elapsed)
+    peaks["_cpu_sample"] = sampled_at, cpu_times
+    peaks["samples"] += 1
     peaks["peak_rss_bytes"] = max(peaks["peak_rss_bytes"], rss)
     if gpu is not None:
+        pids = {member.pid for member in processes}
         try:
             memory = [int(usage) for pid, usage in gpu_query("pid,used_gpu_memory", gpu, processes=True)
                       if pid.isdigit() and int(pid) in pids and usage.isdigit()]
@@ -137,23 +149,26 @@ def execute(request, directory, interpreter, gpu, cache, temporary_cache, *, wor
         raise ValueError("worker_timeout_seconds должен быть конечным положительным числом")
     directory.mkdir(parents=True, exist_ok=True)
     stats = {"status": "failed", "peak_rss_bytes": 0, "peak_process_vram_mib": None,
+             "peak_cpu_percent": None, "samples": 0,
              "sampling_seconds": request["config"]["resources"]["sample_interval_seconds"]}
     started = perf_counter()
     candidate = directory / f".result-{new_id()}.json"
     output = directory / "result.json"
     log_path.parent.mkdir(parents=True, exist_ok=True)
     try:
-        cache_context = TemporaryDirectory(prefix="protocall-model-", dir=cache) if temporary_cache else nullcontext(cache)
+        already_prepared = request.get("prepared_models")
+        cache_context = (TemporaryDirectory(prefix="protocall-model-", dir=cache)
+                         if temporary_cache and already_prepared is None else nullcontext(cache))
         with cache_context as model_cache:
             preflight(request, None, directory, model_cache)
             config = request["config"]
             model_stage = "asr" if request["stage"] == "clips" else request["stage"]
             models = config.get("models", {})
             model = models.get(model_stage)
-            prepared = {}
-            if model is not None:
-                if model["repo"] == GIGAAM and shutil.which("ffmpeg") is None:
-                    raise RuntimeError("GigaAM требует ffmpeg в PATH")
+            prepared = dict(already_prepared or {})
+            if model is not None and model["repo"] == GIGAAM and shutil.which("ffmpeg") is None:
+                raise RuntimeError("GigaAM требует ffmpeg в PATH")
+            if model is not None and model_stage not in prepared:
                 event(run_root, context, "model_snapshot_started", model=model["repo"],
                       revision=model["revision"], cache=str(model_cache))
                 snapshot_started = perf_counter()
@@ -180,6 +195,9 @@ def execute(request, directory, interpreter, gpu, cache, temporary_cache, *, wor
         raise
     finally:
         candidate.unlink(missing_ok=True)
+        stats.pop("_cpu_sample", None)
+        if not stats["samples"]:
+            stats["peak_rss_bytes"] = None
         stats["wall_seconds"] = perf_counter() - started
         write(directory / "performance.json", stats)
         write(log_path.with_suffix(".performance.json"), stats)
@@ -202,7 +220,8 @@ def _execute_worker(request, directory, interpreter, gpu, cache, temporary_cache
             env["HF_XET_CACHE"] = str(cache / "xet")
             env["HF_MODULES_CACHE"] = str(cache / "modules")
         request_path = directory / "request.json"
-        write(request_path, {**request, "log_root": str(run_root), "log_context": context})
+        write(request_path, {**request, "device": "cuda:0" if gpu is not None else "cpu",
+                             "log_root": str(run_root), "log_context": context})
         command = [str(interpreter), "-m", worker_module, str(request_path), str(candidate)]
         with worker_log(log_path, run_root, context) as log:
             with subprocess.Popen(command, env=env, stdout=log, stderr=subprocess.STDOUT,

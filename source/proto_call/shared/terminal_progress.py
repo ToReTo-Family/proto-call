@@ -153,7 +153,11 @@ class TerminalProgress:
         elif event == "model_snapshot_started":
             self.display(stage, f"Поиск или скачивание модели {record['model']}")
         elif event == "model_snapshot_ready":
-            self.display(stage, "Проверка ресурсов и блокировки GPU")
+            model_stage = record.get("model_stage")
+            if model_stage:
+                self.write(f"Кеш · {model_stage} · {record['model']} · готово")
+            else:
+                self.display(stage, "Проверка ресурсов и блокировки GPU")
         elif event == "model_loading":
             self.display(stage, "Загрузка модели")
         elif event == "processing_started":

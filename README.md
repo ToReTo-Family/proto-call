@@ -27,7 +27,7 @@
 
 После переноса исходников используйте новый ID для речевого запуска. `--resume`, новый `transcribe-clips` для старого запуска и повторное использование диаризации проверяют отпечатки кода. Для готовых прогнозов используйте `evaluate` и `postprocess` с прежним каталогом запуска.
 
-GigaAM и Qwen переиспользуют окружение Nemotron. TS-SEP переиспользует окружения pyannote и GigaAM. Для шести методов нужны семь модельных окружений. Корневой профиль нужен для подготовки данных и общей CPU-оценки. Архив Nemotron Transcribe использует собственный формат и отдельный профиль.
+GigaAM и Qwen переиспользуют окружение Nemotron. WhisperX использует отдельный GPU-профиль Community-1. TS-SEP использует CPU-профиль Community-1 и окружение GigaAM. Корневой профиль нужен для подготовки данных и общей CPU-оценки. Архив Nemotron Transcribe использует отдельный профиль.
 
 Перед запуском подготовьте выделенную GPU с драйвером для CUDA 12.4. Для Community-1 потребуется доступ Hugging Face и системные библиотеки FFmpeg для TorchCodec. GigaAM и TS-SEP требуют FFmpeg в PATH. TS-SEP дополнительно требует собранный Kaldi и закреплённые checkout из инструкции метода.
 
@@ -66,7 +66,37 @@ ssh -t $GpuServer 'cd /home/user/Kachanov/Active/proto-call && exec bash -i'
 
 Во время `run` терминал показывает текущий этап, прошедшее время и число обработанных блоков там, где известен их объём. Для параллельной диаризации выделяется отдельная строка. При сбое выводятся этап и путь к журналу, если он уже создан. При перенаправлении stderr выводятся обычные строки при смене операции и каждые 15 секунд. Команды `segmentation prepare` и `segmentation export` также показывают прогресс.
 
-Файлы закреплённой ревизии проверяются до захвата GPU. При первом запуске с `--allow-download` используйте постоянный `--cache`. Для следующих запусков указывайте тот же каталог кеша. В сообщении о неполном снимке указываются репозиторий, ревизия и отсутствующие файлы.
+### Загрузка и проверка кеша моделей на сервере
+
+Из корня проекта в Bash выберите метод и его профиль. Для TS-SEP укажите профиль GigaAM. Команды не требуют WAV или GPU.
+
+```bash
+export PYTHONPATH="$PWD/source"
+CACHE="$HOME/.cache/huggingface/hub"
+METHOD=whisperx_pyannote
+PROFILE="configs/$METHOD"
+if [[ "$METHOD" == ts_sep_gigaam ]]; then PROFILE=configs/gigaam_nemotron_diarization; fi
+
+# Разово заполнить постоянный кеш моделей выбранного метода
+uv run --project "$PROFILE" --locked python -m "proto_call.methods.$METHOD" download-models --cache "$CACHE"
+
+# Проверить тот же кеш без сети
+uv run --project "$PROFILE" --locked python -m "proto_call.methods.$METHOD" check-models --cache "$CACHE"
+```
+
+Для проверки всех шести методов используйте этот блок после установки всех профилей. Для предварительного скачивания вместо `check-models` укажите `download-models`.
+
+```bash
+cache_failed=0
+for method in whisperx_pyannote parakeet_nemotron_diarization gigaam_nemotron_diarization qwen_asr_forced_aligner vibevoice_asr ts_sep_gigaam; do
+  profile="configs/$method"
+  if [[ "$method" == ts_sep_gigaam ]]; then profile=configs/gigaam_nemotron_diarization; fi
+  uv run --project "$profile" --locked python -m "proto_call.methods.$method" check-models --cache "$CACHE" || cache_failed=1
+done
+if (( cache_failed )); then echo 'Не все кеши готовы. См. сообщения выше и журналы в logs/.'; fi
+```
+
+Укажите тот же `--cache "$CACHE"` в штатной команде `run` из инструкции метода. Перед запуском первого worker проверяются **все снимки выбранного речевого пайплайна**. При готовом кеше этапы начинаются без сетевых запросов. `--allow-download` разрешает заполнить недостающие снимки во время этой проверки. Ошибки выводятся в терминал, записываются в журнал команды и в `logs/events.jsonl` запуска. Отдельные команды пишут журналы в `logs/<method>/`. Kaldi для TS-SEP устанавливается отдельно. Модели Ollama для опциональной постобработки настраиваются отдельно.
 
 Для чтения сохраняется `prediction.cleaned.json`. Из него исключаются подтверждённые подписи субтитров и подозрительные английские фразы, времена и причины записываются в `logs/asr_review.json`. Штатная оценка читает `prediction.json`. Сырой текст Whisper остаётся в `stages/asr/result.json`. В методе Parakeet + Nemotron подозрительные фразы повторно распознаёт Parakeet. Опция `retry_suspect_speech` включена по умолчанию, варианты сохраняются в `logs/asr_repair_candidates.json` для ручной проверки.
 
@@ -90,7 +120,9 @@ data/runs/<recording_id>/<method>/<run_id>/
 
 На одной GPU запускайте модельные этапы по очереди. CPU-оценку готового запуска можно выполнять одновременно со следующим GPU-прогоном. На нескольких GPU запускайте независимые методы с разными UUID и отдельными ID. Блокировка GPU координирует запуски одного пользователя на одной машине и отклоняет занятое устройство. Учитывайте общие RAM, потоки и диск. Для переноса уже рассчитанной диаризации передайте `--reuse-diarization <каталог запуска>`. Этот режим проверяет отпечаток этапа и хеш результата.
 
-Флаг `--parallel-diarization` запускает независимую CPU-диаризацию Whisper одновременно с GPU-ASR. Для Parakeet и Qwen добавьте `--diarization-gpu <индекс или UUID второй карты>`. GigaAM и TS-SEP выполняют диаризацию до ASR, поскольку её результат нужен следующим этапам.
+Для параллельной диаризации WhisperX, Parakeet и Qwen используйте `--parallel-diarization` и `--diarization-gpu <индекс или UUID второй карты>`. GigaAM и TS-SEP выполняют диаризацию до ASR, поскольку её результат нужен следующим этапам.
+
+В `stages/<stage>/performance.json` сохраняются выборочные пики RSS, VRAM и загрузки CPU дерева worker. Для CPU 100% соответствует одному логическому ядру. `max_sampled_stage_peaks` в корневом `performance.json` содержит максимумы по этапам, а журналы попыток сохраняют замеры каждой попытки. При параллельных этапах это максимумы отдельных workers. `null` означает, что измерение недоступно.
 
 Для сводки из сохранённых файлов используйте корневой профиль.
 

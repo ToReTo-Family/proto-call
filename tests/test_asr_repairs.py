@@ -9,6 +9,7 @@ from proto_call.methods.whisperx_pyannote.alignment import align_window
 from proto_call.shared.experiment.artifacts import write
 from proto_call.shared.experiment.asr_review import review_prediction, suspicious
 from proto_call.shared.experiment.model_cache import missing_files
+from proto_call.shared.experiment.pipeline import prepare_models
 from proto_call.shared.experiment.resources import execute
 
 
@@ -70,6 +71,20 @@ class ASRRepairsTest(unittest.TestCase):
             write(path / "model.safetensors.index.json", {"weight_map": {"a": "x.safetensors", "b": "y.safetensors"}})
             (path / "x.safetensors").write_bytes(b"x")
             self.assertEqual(missing_files(path, {"repo": "test/model"}), ["y.safetensors"])
+
+    @patch("proto_call.shared.experiment.pipeline.prepare_model", side_effect=[RuntimeError("config missing"), Path("ready")])
+    @patch("proto_call.shared.experiment.pipeline.pin_models", side_effect=lambda models, *_: models)
+    def test_preflight_reports_all_models_and_rejects_partial_cache(self, pin, prepare):
+        models = {"asr": {"repo": "test/asr", "revision": "a" * 40},
+                  "diarization": {"repo": "test/diarization", "revision": "b" * 40}}
+        events = []
+        with self.assertRaisesRegex(RuntimeError, "config missing"):
+            prepare_models(models, Path("cache"), False,
+                           lambda stage, name, **details: events.append((stage, name, details)))
+        self.assertIn(("asr", "model_snapshot_failed"), [(stage, name) for stage, name, _ in events])
+        self.assertEqual(events[-1][:2], ("diarization", "model_snapshot_ready"))
+        self.assertEqual([call.args[-1] for call in prepare.call_args_list], [False, False])
+        self.assertEqual(pin.call_count, 2)
 
     @patch("proto_call.shared.experiment.resources.gpu_lock")
     @patch("proto_call.shared.experiment.resources.prepare_model", side_effect=RuntimeError("missing tokenizer"))

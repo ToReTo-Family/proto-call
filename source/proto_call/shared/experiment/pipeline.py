@@ -9,11 +9,14 @@ import sys
 from time import perf_counter
 import tomllib
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
+from tempfile import TemporaryDirectory
 from threading import Event
 
 from .artifacts import (digest, event, identifier, new_id, read, run_lock, stage_files,
                         timestamp, validate_result, write, write_text)
 from .asr_review import review_prediction
+from .model_cache import COMMUNITY, prepare_model
 
 
 def runtime_signature(interpreter):
@@ -35,7 +38,7 @@ def pin_models(models, cache, allow_download):
     for stage, model in models.items():
         revision = model["revision"]
         if not re.fullmatch(r"[a-f0-9]{40}", revision):
-            filename = model.get("config_file", "config.json")
+            filename = model.get("config_file", "config.yaml" if model["repo"] == COMMUNITY else "config.json")
             options = dict(revision=revision, cache_dir=cache, token=os.getenv("HF_TOKEN") or None)
             try:
                 try:
@@ -51,6 +54,28 @@ def pin_models(models, cache, allow_download):
             raise ValueError(f"{stage}: не удалось зафиксировать commit SHA модели")
         pinned[stage] = {**model, "revision": revision}
     return pinned
+
+
+def prepare_models(models, cache, allow_download, report):
+    pinned, paths, errors = {}, {}, []
+    for stage, model in models.items():
+        report(stage, "model_snapshot_started", model=model["repo"], revision=model["revision"], cache=str(cache))
+        try:
+            resolved = pin_models({stage: model}, cache, allow_download)[stage]
+            paths[stage] = str(prepare_model(resolved, cache, allow_download))
+            pinned[stage] = resolved
+        except Exception as error:
+            reason = str(error)
+            if token := os.getenv("HF_TOKEN"):
+                reason = reason.replace(token, "[HF_TOKEN]")
+            message = f"{stage}: {model['repo']}@{model['revision']} — {reason}"
+            errors.append(message)
+            report(stage, "model_snapshot_failed", level="ERROR", reason=message)
+        else:
+            report(stage, "model_snapshot_ready", model=model["repo"], revision=resolved["revision"])
+    if errors:
+        raise RuntimeError("Проверка кеша моделей не пройдена:\n" + "\n".join(errors))
+    return pinned, paths
 
 
 def checkpoint(root, stage):
@@ -85,12 +110,12 @@ def validate_prediction(prediction, recording, method, samples):
                 raise ValueError(f"{key}: отсутствует текст интервала")
 
 
-def background_diarization(execute, *, root, context, logs, request, interpreter, gpu, args, worker, stop):
+def background_diarization(execute, *, root, context, logs, request, interpreter, gpu, cache, temporary, worker, stop):
     started = perf_counter()
     event(root, context, "stage_started", parallel=True)
     try:
         execute(request, checkpoint(root, "diarization").parent, interpreter, gpu,
-                args.cache, args.temporary_cache, worker_module=worker, run_root=root, context=context,
+                cache, temporary, worker_module=worker, run_root=root, context=context,
                 log_path=logs / "diarization.log", stop=stop)
     except Exception as error:
         if not stop.is_set():
@@ -102,7 +127,7 @@ def background_diarization(execute, *, root, context, logs, request, interpreter
 def run(args, *, method, stages, worker_module, make_prediction, code_root,
         cpu_diarization=False, diarization_config_file="config.json", extra_code_paths=(),
         diarization_worker_module=None, stage_pythons=None, stage_workers=None,
-        cpu_stages=(), extra_fingerprint=None):
+        cpu_stages=(), extra_fingerprint=None, default_stage_vram_gib=None):
     import soundfile as sf
 
     from .resources import InsufficientResources, execute, gpu_query, interrupt_on_term
@@ -110,6 +135,8 @@ def run(args, *, method, stages, worker_module, make_prediction, code_root,
     config_path = args.config.resolve()
     config_text = config_path.read_bytes().decode("utf-8")
     config = tomllib.loads(config_text)
+    for model_stage, minimum in (default_stage_vram_gib or {}).items():
+        config["resources"].setdefault(f"{model_stage}_free_gpu_gib", minimum)
     audio = args.audio.resolve()
     info = sf.info(audio)
     if info.format not in {"WAV", "WAVEX", "RF64"} or info.samplerate != 16000 or info.channels != 1 or info.frames <= 0:
@@ -159,7 +186,7 @@ def run(args, *, method, stages, worker_module, make_prediction, code_root,
         root.mkdir(parents=True, exist_ok=False)
     print(root, flush=True)
 
-    with run_lock(root), interrupt_on_term():
+    with run_lock(root), interrupt_on_term(), ExitStack() as cleanup:
         if args.resume:
             state = read(manifest_path)
             if state["fingerprint"] != fingerprint or state["recording_id"] != recording or state["run_id"] != run_id:
@@ -197,20 +224,30 @@ def run(args, *, method, stages, worker_module, make_prediction, code_root,
         stop = Event()
         try:
             event(root, stage_context, "run_started")
-            if "models" not in state:
-                if "diarization" in config["models"]:
-                    config["models"]["diarization"].setdefault("config_file", diarization_config_file)
-                state["models"] = pin_models(config["models"], args.cache, args.allow_download)
-                write(manifest_path, state)
+            models = state.get("models", config["models"])
+            if "diarization" in models:
+                models["diarization"].setdefault("config_file", diarization_config_file)
+            model_cache = (Path(cleanup.enter_context(TemporaryDirectory(prefix="protocall-model-", dir=args.cache)))
+                           if args.temporary_cache else args.cache)
+
+            def report_cache(model_stage, name, **details):
+                event(root, stage_context, name, model_stage=model_stage, **details)
+
+            cache_started = perf_counter()
+            state["models"], prepared_models = prepare_models(models, model_cache, args.allow_download, report_cache)
+            attempt["model_preflight_seconds"] = perf_counter() - cache_started
             config["models"] = state["models"]
+            write(manifest_path, state)
             if parallel and state["stages"].get("diarization", {}).get("status") != "completed":
                 executor = ThreadPoolExecutor(max_workers=1)
                 future = executor.submit(
                     background_diarization, execute, root=root, context={**context, "stage": "diarization"},
                     logs=attempt_logs, request={"stage": "diarization", "audio": str(audio),
                                                "audio_samples": info.frames, "config": config,
-                                               "allow_download": args.allow_download},
-                    interpreter=diarization_python, gpu=diarization_gpu, args=args,
+                                               "allow_download": args.allow_download,
+                                               "prepared_models": prepared_models},
+                    interpreter=diarization_python, gpu=diarization_gpu, cache=model_cache,
+                    temporary=args.temporary_cache,
                     worker=diarization_worker_module or worker_module, stop=stop,
                 )
             for index, stage in enumerate(stages):
@@ -245,7 +282,8 @@ def run(args, *, method, stages, worker_module, make_prediction, code_root,
                     write(path, prediction)
                 else:
                     request = {"stage": stage, "audio": str(audio), "audio_samples": info.frames, "config": config,
-                               "allow_download": args.allow_download, "asr": str(checkpoint(root, "asr")),
+                               "allow_download": args.allow_download, "prepared_models": prepared_models,
+                               "asr": str(checkpoint(root, "asr")),
                                "diarization": str(checkpoint(root, "diarization"))}
                     request["block_checkpoint"] = {
                         "directory": str(path.parent / "checkpoints"),
@@ -286,7 +324,7 @@ def run(args, *, method, stages, worker_module, make_prediction, code_root,
                     elif reused is None:
                         execute(request, path.parent, interpreter,
                                 diarization_gpu if stage == "diarization" else None if cpu_stage else args.gpu,
-                                args.cache, args.temporary_cache,
+                                model_cache, args.temporary_cache,
                                 worker_module=stage_worker, run_root=root, context=stage_context,
                                 log_path=attempt_logs / f"{stage}.log")
                     stage_result = validate_result(read(path), stage)
@@ -360,6 +398,9 @@ def run(args, *, method, stages, worker_module, make_prediction, code_root,
                              if "reused_from" in data}
             restored_cost = sum(max(0, entry["wall_seconds"] - entry["actual_seconds"])
                                 for entry in reused_stages.values() if entry["wall_seconds"] is not None)
+            peak_fields = ("peak_rss_bytes", "peak_process_vram_mib", "peak_cpu_percent")
+            peak_by_stage = {key: max((entry[key] for entry in timings.values()
+                                      if entry.get(key) is not None), default=None) for key in peak_fields}
             write(root / "performance.json", {
                 "status": state["status"], "audio_seconds": info.duration,
                 "total_attempt_seconds": total, "rtf": total / info.duration if state["status"] == "completed" else None,
@@ -370,6 +411,7 @@ def run(args, *, method, stages, worker_module, make_prediction, code_root,
                 if state["status"] == "completed" else None,
                 "unmeasured_attempts": sum(a["wall_seconds"] is None for a in state["attempts"]),
                 "reused_stages": reused_stages,
+                "max_sampled_stage_peaks": peak_by_stage,
             })
             if state["status"] == "completed":
                 event(root, {**context, "stage": "run"}, "run_completed", duration_s=attempt["wall_seconds"])

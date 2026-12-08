@@ -12,6 +12,9 @@ TSSEP = "boeddeker/tssep_77_62000"
 WHISPER = "openai/whisper-large-v3-turbo"
 VIBEVOICE = "microsoft/VibeVoice-ASR-HF"
 PARAKEET = "nvidia/parakeet-tdt-0.6b-v3"
+NEMOTRON = "nvidia/Nemotron-3-Diarization"
+QWEN_ASR = "Qwen/Qwen3-ASR-1.7B"
+QWEN_ALIGNER = "Qwen/Qwen3-ForcedAligner-0.6B"
 SAFE = ("*.json", "*.safetensors", "*.model", "*.txt", "*.jinja", "*.tiktoken")
 
 
@@ -28,6 +31,8 @@ def snapshot_options(repo):
 
 def missing_files(path, model):
     repo = model["repo"]
+    qwen_files = ("config.json", "chat_template.json", "preprocessor_config.json",
+                  "tokenizer_config.json", "vocab.json", "merges.txt")
     required = {
         GIGAAM: ("config.json", "modeling_gigaam.py", "e2e_tokenizer.model", "raw_tokenizer.model",
                  "model.safetensors", "vad.safetensors", "vad_config.json"),
@@ -37,6 +42,9 @@ def missing_files(path, model):
         VIBEVOICE: ("config.json", "processor_config.json", "chat_template.jinja", "tokenizer.json",
                     "model.safetensors.index.json"),
         PARAKEET: ("config.json", "processor_config.json", "tokenizer.json"),
+        NEMOTRON: ("config.json", "processor_config.json"),
+        QWEN_ASR: (*qwen_files, "model.safetensors.index.json"),
+        QWEN_ALIGNER: qwen_files,
     }.get(repo, (model.get("config_file", "config.json"),))
     missing = [name for name in required if not (path / name).is_file() or not (path / name).stat().st_size]
     weights = [file for file in path.glob("*.safetensors") if file.is_file() and file.stat().st_size]

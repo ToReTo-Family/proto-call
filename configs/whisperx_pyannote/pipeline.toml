@@ -19,6 +19,7 @@ batch_size = 4
 asr_free_gpu_gib = 8
 # Alignment may reload Whisper for a bounded recovery pass.
 alignment_free_gpu_gib = 8
+diarization_free_gpu_gib = 4
 free_ram_gib = 8
 free_disk_gib = 12
 sample_interval_seconds = 1.0

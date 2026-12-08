@@ -72,10 +72,11 @@ def main():
             read_audio(request["audio"]),
             weights,
             threads,
+            device=request.get("device", "cpu"),
             hook=report,
         )
 
-    runtime: dict[str, str] = {}
+    runtime: dict[str, str] = {"device": request.get("device", "cpu" if stage == "diarization" else "cuda:0")}
     for package in (
         "torch", "torchaudio", "transformers", "whisperx",
         "pyannote.audio", "huggingface-hub",

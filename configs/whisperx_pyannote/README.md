@@ -4,19 +4,19 @@
 
 ## 1. Подготовить сервер и окружения
 
-Выполняйте команды **из корня ProtoCall** на Linux x86_64. Нужны uv, NVIDIA GPU с драйвером для CUDA 12.4, команда nvidia-smi и системные библиотеки FFmpeg для TorchCodec. Укажите HF_TOKEN в корневом .env и примите условия доступа к [Community-1 на Hugging Face](https://huggingface.co/pyannote/speaker-diarization-community-1). При необходимости задайте HF_ENDPOINT там же.
+Выполняйте команды **из корня ProtoCall** на Linux x86_64. Нужны uv, NVIDIA GPU с драйвером, совместимым со сборками CUDA 12.4 и 12.6, команда nvidia-smi и системные библиотеки FFmpeg для TorchCodec. Укажите HF_TOKEN в корневом .env и примите условия доступа к [Community-1 на Hugging Face](https://huggingface.co/pyannote/speaker-diarization-community-1). При необходимости задайте HF_ENDPOINT там же.
 
 | Профиль uv                     | Где выполняется | Что запускает                                                                                                                                                                                                       |
 | ------------------------------------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | configs/whisperx_pyannote             | GPU, PyTorch 2.6.0 cu124      | Whisper через Transformers, выравнивание WhisperX и управление запуском. Команда оценки тоже доступна из этого профиля и работает на CPU. |
-| configs/whisperx_pyannote/diarization | CPU, PyTorch 2.8.0            | Community-1 через pyannote.audio 4.0.2. Пайплайн сам запускает интерпретатор этого окружения.                                                                               |
+| configs/whisperx_pyannote/diarization_gpu | GPU, PyTorch 2.8.0 cu126 | Community-1 через pyannote.audio 4.0.3. Пайплайн сам запускает интерпретатор этого окружения. |
 
 ```bash
 PROJECT_ROOT=/home/user/Kachanov/Active/proto-call
 cd "$PROJECT_ROOT"
 PROFILE="$PROJECT_ROOT/configs/whisperx_pyannote"
 uv sync --project "$PROFILE" --locked --python 3.12
-uv sync --project "$PROFILE/diarization" --locked --python 3.12
+uv sync --project "$PROFILE/diarization_gpu" --locked --python 3.12
 ```
 
 Каждая команда создаёт .venv рядом со своим pyproject.toml. Корневой pyproject.toml остаётся профилем основного проекта. При первом разрешении зависимостей uv создаст отдельный uv.lock для каждого профиля. При повторной установке с готовыми lock-файлами добавляйте --locked к обеим командам uv sync. [Структура проектов uv](https://docs.astral.sh/uv/concepts/projects/layout/)
@@ -50,7 +50,7 @@ uv run --project "$PROFILE" --locked python -m "$METHOD" run \
   --config "$PROFILE/pipeline.toml" --runs-root "$PROJECT_ROOT/data/runs" "${LLM_ARGS[@]}"
 ```
 
-Порядок этапов задан в коде. Модели, параметры распознавания и пороги ресурсов настраиваются в [pipeline.toml](./pipeline.toml). При первом запуске ссылки на ветки и теги разрешаются до commit SHA, которые записываются в манифест. Тяжёлые этапы выполняются последовательно в отдельных процессах. Время CPU-диаризации входит в общий RTF. Пики VRAM и RSS измеряются выборочно.
+Порядок этапов задан в коде. Модели, параметры распознавания и пороги ресурсов настраиваются в [pipeline.toml](./pipeline.toml). При первом запуске ссылки на ветки и теги разрешаются до commit SHA, которые записываются в манифест. Whisper, выравнивание и нейросетевые части pyannote выполняются на GPU в отдельных процессах. Загрузка аудио, кластеризация и сборка результата используют CPU. Время всех этапов входит в общий RTF. Пики VRAM, RSS и CPU измеряются выборочно. Для прогона после перехода на GPU укажите новый `run_id`. [Команды подготовки кеша](../../README.md#загрузка-и-проверка-кеша-моделей-на-сервере)
 
 - **Повторный запуск с изменёнными настройками.** Задайте новый RUN_ID и заново вычислите RUN.
 - **Продолжение прерванного запуска.** Повторите команду с тем же RUN_ID и добавьте --resume. Пайплайн сверит вход, настройки, исходники, версии пакетов и целостность готовых этапов.

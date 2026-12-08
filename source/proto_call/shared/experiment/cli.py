@@ -1,7 +1,9 @@
 """Запуск метода, распознавание контрольных клипов и оценка."""
 import argparse
+import logging
 import os
 from pathlib import Path
+import tomllib
 
 from ..command_logging import logged_call
 from ..terminal_progress import TerminalProgress
@@ -9,12 +11,16 @@ from .artifacts import new_id
 from .evaluation import evaluate_run, transcribe_clips
 
 
+def cache_option(command):
+    command.add_argument("--cache", type=Path, help="Каталог кеша Hugging Face на сервере")
+
+
 def resources(command):
     command.add_argument("--gpu", required=True, help="Индекс nvidia-smi или UUID выделенной GPU")
-    command.add_argument("--cache", type=Path, help="Каталог кеша Hugging Face на сервере")
+    cache_option(command)
     command.add_argument("--allow-download", action="store_true")
     command.add_argument("--temporary-cache", action="store_true",
-                         help="Удалить изолированный кеш после этапа")
+                         help="Удалить изолированный кеш после команды")
 
 
 def reference(command):
@@ -45,6 +51,11 @@ def main(*, method, run, worker_module, cpu_diarization=False, diarization_pytho
                          help="Запустить независимую диаризацию одновременно с ASR")
     meeting.add_argument("--diarization-gpu", help="Отдельная GPU для параллельной диаризации")
     resources(meeting)
+    for action, help_text in (("download-models", "Заполнить постоянный кеш моделей метода"),
+                              ("check-models", "Проверить все модели метода без сети")):
+        cache_command = commands.add_parser(action, help=help_text)
+        cache_command.add_argument("--config", type=Path, default=profile / "pipeline.toml")
+        cache_option(cache_command)
     post = commands.add_parser("postprocess", help="Обработать сохранённый prediction.json")
     post.add_argument("--run-dir", type=Path, required=True)
     for command in (meeting, post):
@@ -73,10 +84,12 @@ def main(*, method, run, worker_module, cpu_diarization=False, diarization_pytho
             parser.error("--resume требует --run-id")
         args.run_id = args.run_id or new_id()
         recording, run_id = args.recording_id, args.run_id
-    else:
+    elif hasattr(args, "run_dir"):
         root = args.run_dir.resolve()
         recording = root.parent.parent.name if root.parent.name == method else None
         run_id = root.name
+    else:
+        recording = run_id = None
     return logged_call(method, args.command, dispatch, args, parser, method, run, worker_module,
                        comparison_predictions, recording=recording, run_id=run_id)
 
@@ -103,14 +116,31 @@ def dispatch_command(args, parser, method, run, worker_module, comparison_predic
     from dotenv import load_dotenv
 
     load_dotenv(Path(".env"))
-    if args.temporary_cache and not args.allow_download:
+    if getattr(args, "temporary_cache", False) and not args.allow_download:
         parser.error("--temporary-cache требует --allow-download")
     if args.cache is None:
         hub_home = Path(os.getenv("HF_HOME") or Path.home() / ".cache/huggingface")
         args.cache = Path(os.getenv("HF_HUB_CACHE") or hub_home / "hub")
     args.cache = args.cache.expanduser().resolve()
     args.cache.mkdir(parents=True, exist_ok=True)
-    if args.command == "transcribe-clips":
+    if args.command in {"download-models", "check-models"}:
+        from .pipeline import prepare_models
+
+        log = logging.getLogger(__name__)
+
+        def report(stage, name, *, level="INFO", **details):
+            log.log(logging.getLevelName(level), "%s %s %s", stage, name, details)
+            if name == "model_snapshot_started":
+                print(f"{stage} · {details['model']}@{details['revision']} · {details['cache']}", flush=True)
+            elif name == "model_snapshot_ready":
+                print(f"{stage} · готово · {details['revision']}", flush=True)
+
+        models = tomllib.loads(args.config.read_text(encoding="utf-8"))["models"]
+        try:
+            prepare_models(models, args.cache, args.command == "download-models", report)
+        except RuntimeError as error:
+            parser.exit(1, f"{error}\n")
+    elif args.command == "transcribe-clips":
         transcribe_clips(args, method=method, worker_module=worker_module)
     else:
         # Сохраняем путь внутри .venv, даже если python — символьная ссылка.
