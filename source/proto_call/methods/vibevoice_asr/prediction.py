@@ -8,7 +8,8 @@ from . import METHOD
 
 def make_prediction(root, recording, config):
     blocks = read(checkpoint(root, "asr"))["blocks"]
-    utterances, mappings, duplicates = stitch(blocks, config["stitching"])
+    windows = [window for block in blocks for window in block.get("subblocks", [block])]
+    utterances, mappings, duplicates = stitch(windows, config["stitching"])
     write(checkpoint(root, "attribution"), {
         "recording_id": recording, "method": METHOD, "utterances": utterances,
         "speaker_mappings": mappings, "removed_boundary_duplicates": duplicates,

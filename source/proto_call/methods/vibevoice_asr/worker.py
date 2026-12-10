@@ -48,7 +48,7 @@ def run(request, directory):
         raise ValueError("Частота модели VibeVoice отличается от ожидаемых 24 кГц")
     model = VibeVoiceAsrForConditionalGeneration.from_pretrained(
         str(weights), dtype=torch.bfloat16, device_map={"": "cuda:0"},
-        attn_implementation="sdpa", local_files_only=True, use_safetensors=True,
+        attn_implementation="eager", local_files_only=True, use_safetensors=True,
         acoustic_tokenizer_chunk_size=chunk,
     ).eval()
     torch.cuda.synchronize()

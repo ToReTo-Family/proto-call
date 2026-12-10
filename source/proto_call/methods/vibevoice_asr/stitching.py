@@ -11,7 +11,8 @@ from .segmentation import RATE
 def speaker_spans(block, shared):
     spans = defaultdict(list)
     for row in block["utterances"]:
-        spans[row["local_speaker"]].append((row["start_sample"], row["end_sample"]))
+        if row["local_speaker"] != "unknown":
+            spans[row["local_speaker"]].append((row["start_sample"], row["end_sample"]))
     return {speaker: intersection(items, [shared]) for speaker, items in spans.items()}
 
 
@@ -122,7 +123,9 @@ def stitch(blocks, settings):
         links = match_speakers(previous, block, settings) if previous is not None else []
         ids = {link["current_local"]: previous_ids[link["previous_local"]] for link in links}
         for label in sorted({row["local_speaker"] for row in block["utterances"]}):
-            if label not in ids:
+            if label == "unknown":
+                ids[label] = "unknown"
+            elif label not in ids:
                 ids[label] = f"speaker_{next_speaker:03d}"
                 next_speaker += 1
         for index, row in enumerate(block["utterances"]):
