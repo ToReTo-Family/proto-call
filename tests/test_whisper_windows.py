@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from proto_call.methods.whisperx_pyannote import alignment as worker
+from proto_call.methods.whisperx_pyannote.attribution import attribute
 from proto_call.methods.whisperx_pyannote.segmentation import RATE, plan
 from proto_call.methods.whisperx_pyannote.timestamps import segments
 from proto_call.shared.experiment.artifacts import read, write
@@ -13,6 +14,37 @@ from proto_call.shared.experiment.artifacts import read, write
 
 class WindowTest(unittest.TestCase):
     settings = {"chunk_seconds": 30, "stride_seconds": 5, "batch_size": 4}
+
+    def test_local_repair_recovers_only_between_anchors(self):
+        anchors = [
+            {"word": "first", "start": 1.0, "end": 2.0},
+            {"word": "last", "start": 4.0, "end": 5.0},
+        ]
+        align = Mock(return_value={"word_segments": [{"word": "missing", "start": 0.4, "end": 0.9}]})
+        words, stats = worker.repair_word_times(
+            anchors, "edge first missing last", range(6 * RATE), align, 3.0, 3,
+        )
+        self.assertEqual(words[0], {"word": "edge"})
+        self.assertEqual(words[1], anchors[0])
+        self.assertEqual(words[3], anchors[1])
+        self.assertEqual((words[2]["start"], words[2]["end"]), (2.4, 2.9))
+        self.assertEqual(stats["recovered_words"], 1)
+        align.return_value = {"word_segments": []}
+        words, stats = worker.repair_word_times(
+            anchors, "first missing last", range(6 * RATE), align, 3.0, 3,
+        )
+        self.assertEqual(words[1], {"word": "missing"})
+        self.assertEqual(stats["recovered_words"], 0)
+
+    def test_assignment_gap_is_independent_of_utterance_gap(self):
+        words = [
+            {"start_sec": 0.1, "end_sec": 0.9, "transcript": "one"},
+            {"start_sec": 1.5, "end_sec": 1.6, "transcript": "two"},
+        ]
+        turns = [{"start_sec": 0.0, "end_sec": 1.0, "speaker_id": "a"}]
+        self.assertEqual(len(attribute(words, turns, 0.8, utterance_gap=0.2)[1]), 2)
+        self.assertEqual(len(attribute(words, turns, 0.8, utterance_gap=0.8)[1]), 1)
+        self.assertEqual(attribute(words, turns, 0.2, utterance_gap=0.8)[0][1]["speaker_id"], "unknown")
 
     def test_bad_boundaries_and_tail(self):
         windows = list(plan(41 * RATE, self.settings))

@@ -30,4 +30,5 @@ wheels/
 # Publish project documentation and keep meeting-specific materials local
 /md/*
 !/md/audio_quality_metrics.md
+!/md/whisperx_improvements.md
 !/md/proto-сall_pipeline_options.md

@@ -1,8 +1,12 @@
 """Связь слов с говорящими по временным интервалам."""
 from bisect import bisect_right
+from math import isfinite
 
 
-def attribute(words, exclusive, max_gap):
+def attribute(words, exclusive, max_gap, *, utterance_gap=None):
+    utterance_gap = max_gap if utterance_gap is None else utterance_gap
+    if any(not isfinite(value) or value < 0 for value in (max_gap, utterance_gap)):
+        raise ValueError("Допуски назначения и объединения реплик должны быть неотрицательными")
     turns = sorted(exclusive, key=lambda turn: turn["start_sec"])
     starts = [turn["start_sec"] for turn in turns]
     assigned = []
@@ -34,7 +38,7 @@ def attribute(words, exclusive, max_gap):
     for word in sorted(assigned, key=lambda item: item["start_sec"]):
         previous = utterances[-1] if utterances else None
         if (previous and previous["speaker_id"] == word["speaker_id"]
-                and word["start_sec"] - previous["end_sec"] <= max_gap):
+                and word["start_sec"] - previous["end_sec"] <= utterance_gap):
             previous["end_sec"] = max(previous["end_sec"], word["end_sec"])
             previous["transcript"] += " " + word["transcript"]
         else:

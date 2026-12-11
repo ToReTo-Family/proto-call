@@ -3,7 +3,7 @@ from math import isfinite
 from pathlib import Path
 from collections import Counter
 
-from .activity import detection, diarization, overlaps
+from .activity import detection, diarization, overlaps, speaker_recall
 from .reference import bounds, load_reference, quiet_slice, solo_regions
 from .timeline import Region, inside, length, subtract
 from .timing import boundaries, episode_scores
@@ -95,6 +95,9 @@ def evaluate(reference_data, predictions, *, statuses=("reviewed",), audio_root=
         if activity is not None:
             result["activity_source"] = activity_source
             result["der"] = diarization(known, activity, der_mask, rate)
+            result["speaker_recall"] = speaker_recall(
+                known, activity, der_mask, rate, result["der"]["speaker_mapping"], quiet,
+            )
             result["overlap"] = detection(overlaps(speech, rate), overlaps(activity, rate), ref.coverage, rate)
 
         if "clip_asr" in data:

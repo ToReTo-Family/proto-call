@@ -10,7 +10,9 @@ def make_prediction(root, recording, config):
     alignment = read(checkpoint(root, "alignment"))
     words = alignment["words"]
     diarization = read(checkpoint(root, "diarization"))
-    assigned, utterances = attribute(words, diarization["exclusive"], config["attribution"]["max_gap_seconds"])
+    settings = config["attribution"]
+    assigned, utterances = attribute(words, diarization["exclusive"], settings["max_gap_seconds"],
+                                     utterance_gap=settings.get("utterance_gap_seconds"))
     write(checkpoint(root, "attribution"), {
         "recording_id": recording, "method": METHOD,
         "diarization": diarization["regular"], "words": assigned, "utterances": utterances,

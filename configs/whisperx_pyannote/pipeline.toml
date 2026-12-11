@@ -1,29 +1,53 @@
 [models.asr]
+# Репозиторий модели Whisper на Hugging Face для распознавания русского текста.
 repo = "openai/whisper-large-v3-turbo"
+# Ветка, тег или SHA снимка модели распознавания.
 revision = "main"
 
 [models.alignment]
+# Русская модель wav2vec2 для временной привязки слов Whisper к аудио.
 repo = "jonatasgrosman/wav2vec2-large-xlsr-53-russian"
+# Ветка, тег или SHA снимка модели выравнивания.
 revision = "main"
 
 [models.diarization]
+# Модель pyannote, определяющая интервалы активности говорящих.
 repo = "pyannote/speaker-diarization-community-1"
+# Ветка, тег или SHA снимка модели диаризации.
 revision = "main"
 
 [asr]
+# Максимальная длительность входного окна Whisper в секундах, включая контекст. Не более 30 с.
 chunk_seconds = 30
+# Контекст в секундах с каждой стороны. Шаг основного участка равен chunk_seconds - 2 × stride_seconds.
 stride_seconds = 5
+# Число окон в одном батче распознавания. Влияет на время обработки и потребление VRAM.
 batch_size = 4
 
+[alignment]
+# Интервалы слов длиннее этого порога в секундах рассматриваются для локального выравнивания.
+max_word_seconds = 3.0
+# Максимум локальных попыток между надёжными словами за один проход по окну. 0 отключает восстановление.
+local_retry_limit = 3
+
 [resources]
+# Минимум свободной VRAM в GiB перед запуском этапа распознавания.
 asr_free_gpu_gib = 8
-# Alignment may reload Whisper for a bounded recovery pass.
+# Минимум свободной VRAM в GiB перед выравниванием. Этап может загрузить Whisper для повтора.
 alignment_free_gpu_gib = 8
+# Минимум свободной VRAM в GiB перед диаризацией на GPU.
 diarization_free_gpu_gib = 4
+# Минимум свободной системной RAM в GiB при проверке ресурсов.
 free_ram_gib = 8
+# Минимум свободного места в GiB на каждой проверяемой файловой системе.
 free_disk_gib = 12
+# Интервал замеров использования ресурсов процесса в секундах.
 sample_interval_seconds = 1.0
+# Число потоков CPU, задаваемое PyTorch в процессах моделей.
 cpu_threads = 4
 
 [attribution]
+# Максимальное расстояние до ближайшего интервала говорящего, если слово с ним не пересекается, в секундах.
 max_gap_seconds = 0.8
+# Максимальная пауза между словами одного говорящего при объединении в реплику, в секундах.
+utterance_gap_seconds = 0.8
