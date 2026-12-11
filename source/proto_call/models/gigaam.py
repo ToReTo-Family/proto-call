@@ -1,5 +1,6 @@
 """GigaAM-v4 RNN-T на монофонических PCM-фрагментах."""
 from pathlib import Path
+from math import isfinite
 import shutil
 from tempfile import TemporaryDirectory
 
@@ -7,6 +8,14 @@ REPO = "ai-sage/GigaAM-v4"
 REVISION = "9fe3ebf50c9e0cce5eed60d546938632238b6a96"
 RATE = 16000
 MAX_SAMPLES = 30 * RATE
+
+
+def finite_time(value):
+    try:
+        seconds = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return seconds if isfinite(seconds) else None
 
 
 def load_model(weights, *, fp16_encoder):
@@ -40,7 +49,7 @@ def transcribe(model, audio, *, language):
         head: {
             "text": result[head].text,
             "words": None if result[head].words is None else [
-                {"text": word.text, "start_sec": float(word.start), "end_sec": float(word.end)}
+                {"text": word.text, "start_sec": finite_time(word.start), "end_sec": finite_time(word.end)}
                 for word in result[head].words
             ],
         }

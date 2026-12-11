@@ -1,9 +1,9 @@
 """Распознаёт фрагменты GigaAM по активности и собирает контрольные клипы."""
 from ...models import gigaam
-from ...shared.experiment.artifacts import read
+from ...shared.experiment.artifacts import digest, read
 from ...shared.experiment.audio import read_audio
 from ...shared.experiment.blocks import block_result, processing_units
-from .segmentation import recognition_plan
+from .segmentation import contextual_plan
 
 
 def transcribe_clip(model, audio, settings):
@@ -22,12 +22,27 @@ def recognize(model, request, settings):
     path = request["audio"]
     sample_count = sf.info(path).frames
     intervals = read(request["diarization"])["regular"]
-    plan = recognition_plan(intervals, sample_count, settings["max_fragment_seconds"])
+    recovery = []
+    if vad_path := settings.get("recovery_vad_path"):
+        expected = request["key"]["fingerprint"]
+        if settings.get("recovery_audio_sha256") != expected["audio_sha256"]:
+            raise ValueError("Для независимого VAD укажите SHA-256 исходного WAV")
+        if digest(vad_path) != expected["external_inputs"]["recovery_vad_sha256"]:
+            raise ValueError("Файл независимого VAD изменился с начала прогона")
+        rows = read(vad_path)
+        for row in rows:
+            start, end = row["start"], row["end"]
+            if not (type(start) is int and type(end) is int and 0 <= start < end <= sample_count):
+                raise ValueError("Независимый VAD должен содержать границы в отсчётах исходного WAV")
+            recovery.append((start, end))
+        if digest(vad_path) != expected["external_inputs"]["recovery_vad_sha256"]:
+            raise ValueError("Файл независимого VAD изменился при чтении")
+    plan = contextual_plan(intervals, sample_count, settings, recovery)
     for fragment in processing_units(request, plan, "Распознавание фрагментов", "фрагм."):
         fragment["native"] = block_result(
             request, fragment["fragment_id"], fragment,
             lambda: gigaam.transcribe(
-                model, read_audio(path, fragment["start_sample"], fragment["end_sample"]),
+                model, read_audio(path, fragment["input_start_sample"], fragment["input_end_sample"]),
                 language=settings["language"],
             ),
         )
