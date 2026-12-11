@@ -4,8 +4,10 @@ revision = "main"
 
 [asr]
 # Шаг нарезки записи и общий участок между соседними входами, в секундах.
-core_seconds = 120
-overlap_seconds = 15
+core_seconds = 60
+overlap_seconds = 10
+# Минимальная длина основной части окна при повторном делении.
+min_retry_seconds = 10
 max_new_tokens = 16384
 # Внутренняя порция токенизатора, 8 секунд при 24 кГц. Значение кратно 3200.
 tokenizer_chunk_samples = 192000

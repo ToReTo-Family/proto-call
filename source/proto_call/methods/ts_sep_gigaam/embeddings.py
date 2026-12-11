@@ -1,5 +1,5 @@
 """Извлечение i-векторов Kaldi по одноголосым участкам встречи."""
-import re
+import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 from pathlib import Path
@@ -8,13 +8,22 @@ from time import perf_counter
 from ...models.gigaam import RATE
 from ...shared.experiment.artifacts import read, write
 from ...shared.experiment.blocks import progress
-from .dependencies import directory, revision
+from .dependencies import extractor_root, kaldi_root, kaldi_safe_path, kaldi_workdir, revision
 from .segmentation import enrollment_plan, initial_tracks
 
 
-def kaldi_command(recipe, *arguments):
-    subprocess.run(["bash", "-ec", 'export LC_ALL=C; source ./path.sh; exec "$@"',
-                    "kaldi", *map(str, arguments)], cwd=recipe, check=True)
+def kaldi_command(recipe, request, scratch, log_dir, *arguments):
+    operation = str(arguments[0])
+    progress(request, "kaldi_command_started", operation=operation)
+    try:
+        subprocess.run(["bash", "-ec", 'export LC_ALL=C; source ./path.sh; exec "$@"',
+                        "kaldi", *map(str, arguments)], cwd=recipe, check=True)
+    except subprocess.CalledProcessError as error:
+        for log in scratch.rglob("*.log"):
+            destination = log_dir / log.relative_to(scratch)
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(log, destination)
+        raise RuntimeError(f"Kaldi: {operation}, код {error.returncode}. Журналы этапа: {log_dir}") from error
 
 
 def extract(request, output):
@@ -23,18 +32,15 @@ def extract(request, output):
     import soundfile as sf
 
     started = perf_counter()
-    kaldi = directory("KALDI_ROOT")
-    extractor = directory("TSSEP_IVECTOR_EXTRACTOR")
+    kaldi = kaldi_root()
+    extractor = extractor_root()
     recipe = kaldi / "egs/librispeech/s5"
-    for path in (kaldi, extractor, output.parent):
-        if not re.fullmatch(r"[a-zA-Z0-9/_.-]+", str(path)):
-            raise ValueError(f"Для скриптов Kaldi нужен путь без пробелов и спецсимволов: {path}")
     audio = request["audio"]
     tracks = initial_tracks(read(request["diarization"])["regular"], sf.info(audio).frames)
     speakers = enrollment_plan(tracks, request["config"]["embeddings"])
     vectors = {}
     progress(request, "processing_started", known_speakers=len(speakers))
-    with TemporaryDirectory(prefix="kaldi-", dir=output.parent) as temporary:
+    with TemporaryDirectory(prefix="kaldi-", dir=kaldi_workdir(output.parent)) as temporary:
         root = Path(temporary)
         data = root / "data"
         lang = root / "lang"
@@ -58,14 +64,17 @@ def extract(request, output):
                 mapping[key] = speaker
 
         if mapping:
+            if not kaldi_safe_path(extractor):
+                extractor = shutil.copytree(extractor, root / "extractor")
+            log_dir = output.parent / "kaldi_logs"
             (data / "wav.scp").write_text("".join(wav_lines), encoding="utf-8")
             for file in ("utt2spk", "spk2utt"):
                 (data / file).write_text("".join(f"{key} {key}\n" for key in mapping), encoding="utf-8")
-            kaldi_command(recipe, "steps/make_mfcc.sh", "--mfcc-config", "conf/mfcc_hires.conf",
+            kaldi_command(recipe, request, root, log_dir, "steps/make_mfcc.sh", "--mfcc-config", "conf/mfcc_hires.conf",
                           "--nj", 1, "--cmd", "run.pl", data, root / "mfcc_log", root / "mfcc")
-            kaldi_command(recipe, "steps/compute_cmvn_stats.sh", data, root / "cmvn_log", root / "mfcc")
-            kaldi_command(recipe, "utils/fix_data_dir.sh", data)
-            kaldi_command(recipe, "steps/online/nnet2/extract_ivectors.sh", "--cmd", "run.pl",
+            kaldi_command(recipe, request, root, log_dir, "steps/compute_cmvn_stats.sh", data, root / "cmvn_log", root / "mfcc")
+            kaldi_command(recipe, request, root, log_dir, "utils/fix_data_dir.sh", data)
+            kaldi_command(recipe, request, root, log_dir, "steps/online/nnet2/extract_ivectors.sh", "--cmd", "run.pl",
                           "--nj", 1, "--ivector-period", 10, "--sub-speaker-frames", 0,
                           "--max-count", 75, "--compress", "false", data, lang, extractor, root / "vectors")
             scp = str(root / "vectors/ivector_online.scp")

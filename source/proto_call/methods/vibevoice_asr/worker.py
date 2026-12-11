@@ -1,6 +1,7 @@
 """Распознавание VibeVoice-ASR в выделенном GPU-процессе."""
 import argparse
 from importlib.metadata import version
+from math import isfinite
 import os
 from pathlib import Path
 import sys
@@ -9,6 +10,7 @@ from time import perf_counter
 from ...shared.experiment.artifacts import read, write
 from ...shared.experiment.blocks import progress
 from .asr import recognize
+from .segmentation import RATE, block_plan
 
 
 def run(request, directory):
@@ -25,6 +27,10 @@ def run(request, directory):
         raise ValueError("tokenizer_chunk_samples должен быть положительным и кратным 3200")
     if type(settings["max_new_tokens"]) is not int or settings["max_new_tokens"] <= 0:
         raise ValueError("max_new_tokens должен быть положительным целым")
+    minimum = settings.get("min_retry_seconds", 10)
+    if type(minimum) not in (int, float) or not isfinite(minimum) or minimum < 1:
+        raise ValueError("min_retry_seconds должен быть конечным числом не меньше 1")
+    next(block_plan(RATE, settings))
     torch.set_num_threads(config["resources"]["cpu_threads"])
     if not torch.cuda.is_available() or not torch.cuda.is_bf16_supported(including_emulation=False):
         raise RuntimeError("Для VibeVoice нужна CUDA GPU с аппаратной поддержкой BF16")

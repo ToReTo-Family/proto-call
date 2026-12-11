@@ -43,7 +43,7 @@ export KALDI_ROOT="$DEPS/kaldi"
 export TSSEP_IVECTOR_EXTRACTOR="$DEPS/kaldi-models/exp/nnet3_cleaned/extractor"
 ```
 
-Пример ожидает собранный checkout Kaldi в `$HOME/protocall-deps/kaldi`. Если Kaldi уже установлен в другом месте, укажите его каталог в `KALDI_ROOT`. В `KALDI_ROOT` нужны `egs/librispeech/s5/path.sh`, `tools/config/common_path.sh` и бинарники в `src/`. Если структура архива отличается, укажите папку с `final.ie` в `TSSEP_IVECTOR_EXTRACTOR`. Пути Kaldi, экстрактора и каталога результатов должны быть без пробелов и спецсимволов. Для извлечения используется готовый i-vector extractor LibriSpeech m13. Этапы обучения и подготовка LibriCSS для этого запуска не требуются. [Модель Kaldi m13](https://kaldi-asr.org/models/m13)
+Пример ожидает собранный checkout Kaldi в `$HOME/protocall-deps/kaldi`. Для другой установки укажите её корень в `KALDI_ROOT`. Фактический путь к Kaldi должен быть без пробелов. В `TSSEP_IVECTOR_EXTRACTOR` можно задать каталог с `final.ie` или корень архива после распаковки. При пробелах в пути экстрактор копируется во временный каталог. Путь к нему при необходимости задаётся через `TSSEP_KALDI_WORKDIR`. Для извлечения используется готовый i-vector extractor LibriSpeech m13. [Модель Kaldi m13](https://kaldi-asr.org/models/m13) · [Проверка зависимостей и эксперименты](../../md/ts_sep_improvements.md)
 
 В корневом `.env` задайте `HF_TOKEN` с доступом к pyannote Community-1. При необходимости укажите `HF_ENDPOINT` и `HF_HUB_CACHE`. Вес TS-SEP берётся из закреплённой ревизии со сверкой SHA-256. Указать другой интерпретатор TS-SEP можно через `TSSEP_PYTHON`, а интерпретатор pyannote — через `--diarization-python`.
 

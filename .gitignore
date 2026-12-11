@@ -34,5 +34,7 @@ wheels/
 !/md/protocol_guide.md
 !/md/whisperx_improvements.md
 !/md/qwen_improvements.md
+!/md/vibevoice_improvements.md
+!/md/ts_sep_improvements.md
 !/md/parakeet_improvements.md
 !/md/proto-сall_pipeline_options.md
