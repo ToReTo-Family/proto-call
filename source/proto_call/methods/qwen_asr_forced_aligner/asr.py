@@ -5,8 +5,18 @@ from .segmentation import RATE, block_plan, interval_audio
 
 
 def transcribe(model, audio, language):
-    result = model.transcribe(audio=(audio, RATE), language=language)[0]
-    return {"text": result.text.strip(), "language": result.language}
+    results = model.transcribe(audio=(audio, RATE), language=language)
+    if not results or results[0] is None:
+        return {"text": "", "language": language}
+    result = results[0]
+    return {"text": (result.text or "").strip(), "language": result.language}
+
+
+def recognize_core(model, path, block, language, request):
+    start, end = block["core_start_sample"], block["core_end_sample"]
+    return block_result(request, block["block_id"] + "_core", [start, end],
+                        lambda: transcribe(model, read_audio(path, start, end), language))
+
 
 def recognize(model, path, sample_count, settings, request):
     blocks = list(block_plan(sample_count, settings))
@@ -17,7 +27,6 @@ def recognize(model, path, sample_count, settings, request):
         start, end = block["core_start_sample"], block["core_end_sample"]
         left_context = start - block["input_start_sample"]
         if end == sample_count and 0 < end - start <= left_context:
-            core = block_result(request, block["block_id"] + "_core", [start, end],
-                                lambda: transcribe(model, read_audio(path, start, end), settings["language"]))
+            core = recognize_core(model, path, block, settings["language"], request)
             block["core_text"] = core["text"]
     return {"blocks": blocks, "audio_samples": sample_count}

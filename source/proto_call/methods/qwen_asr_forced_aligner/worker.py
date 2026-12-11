@@ -10,7 +10,8 @@ from ...shared.experiment.artifacts import read, write
 from ...shared.experiment.audio import read_audio
 from ...shared.experiment.blocks import progress
 from .alignment import align
-from .asr import recognize, transcribe
+from .asr import recognize, recognize_core, transcribe
+from .stitching import blocks_needing_core_asr
 
 
 def run(request):
@@ -41,12 +42,16 @@ def run(request):
     progress(request, "model_loading")
     options = dict(dtype=torch.bfloat16, device_map="cuda:0", local_files_only=True,
                    use_safetensors=True)
+
+    def load_asr(snapshot):
+        return Qwen3ASRModel.from_pretrained(
+            str(snapshot), max_inference_batch_size=1, max_new_tokens=settings["max_new_tokens"], **options,
+        )
+
     if stage == "alignment":
         model = Qwen3ForcedAligner.from_pretrained(str(weights), **options)
     else:
-        model = Qwen3ASRModel.from_pretrained(
-            str(weights), max_inference_batch_size=1, max_new_tokens=settings["max_new_tokens"], **options,
-        )
+        model = load_asr(weights)
     torch.cuda.synchronize()
     load_seconds = perf_counter() - started
     progress(request, "processing_started", load_seconds=load_seconds)
@@ -57,6 +62,32 @@ def run(request):
     elif stage == "alignment":
         path = request["audio"]
         result = align(model, path, sf.info(path).frames, read(request["asr"]), settings["language"], request)
+        pending = blocks_needing_core_asr(result["blocks"])
+        if pending and (snapshot := request.get("prepared_models", {}).get("asr")):
+            if Path(snapshot).name != config["models"]["asr"]["revision"]:
+                raise ValueError("Кеш вернул другую ревизию ASR для восстановления")
+            torch.cuda.synchronize()
+            del model
+            torch.cuda.empty_cache()
+            progress(request, "core_asr_recovery_started", blocks=len(pending))
+            try:
+                recovery = load_asr(snapshot)
+                for block in pending:
+                    try:
+                        core = recognize_core(recovery, path, block, settings["language"], request)
+                        block["core_text"] = core["text"]
+                    except (ValueError, IndexError) as error:
+                        block["core_recovery_error"] = f"{type(error).__name__}: {error}"
+                        progress(request, "core_asr_recovery_failed", level="WARNING",
+                                 block_id=block["block_id"], reason=block["core_recovery_error"])
+            except torch.OutOfMemoryError:
+                progress(request, "core_asr_recovery_failed", level="WARNING", reason="cuda_out_of_memory")
+                for block in pending:
+                    if "core_text" not in block:
+                        block.setdefault("core_recovery_error", "cuda_out_of_memory")
+            else:
+                torch.cuda.synchronize()
+            progress(request, "core_asr_recovery_finished", recovered=sum(bool(b.get("core_text")) for b in pending))
     else:
         clips = {}
         for clip in request["clips"]:

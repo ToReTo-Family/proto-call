@@ -33,5 +33,6 @@ wheels/
 !/md/gigaam_improvements.md
 !/md/protocol_guide.md
 !/md/whisperx_improvements.md
+!/md/qwen_improvements.md
 !/md/parakeet_improvements.md
 !/md/proto-сall_pipeline_options.md

@@ -3,7 +3,7 @@ from bisect import bisect_left, bisect_right
 from itertools import accumulate
 
 
-def attribute(words, intervals, settings):
+def attribute(words, intervals, settings, *, include_candidates=False):
     intervals = sorted(intervals, key=lambda item: item["start_sec"])
     starts = [item["start_sec"] for item in intervals]
     max_ends = list(accumulate((item["end_sec"] for item in intervals), max))
@@ -32,6 +32,8 @@ def attribute(words, intervals, settings):
             reason = "overlap"
         elif distances:
             speaker = min(distances, key=lambda key: (distances[key], key))
+            if include_candidates:
+                candidates = sorted(distances, key=lambda key: (distances[key], key))
             ambiguous = sum(d - distances[speaker] <= tolerance for d in distances.values()) > 1
             reason = "nearest"
         else:
@@ -39,6 +41,8 @@ def attribute(words, intervals, settings):
         if ambiguous:
             speaker = "unknown"
         assigned.append({**word, "speaker_id": speaker, "attribution": reason, "ambiguous": ambiguous})
+        if include_candidates and ambiguous:
+            assigned[-1]["speaker_candidates"] = candidates
 
         previous = utterances[-1] if utterances else None
         if previous and previous["speaker_id"] == speaker and start - previous["end_sec"] <= max_gap:
