@@ -1,3 +1,4 @@
+
 # Метод 4 · Qwen3-ASR + Qwen3-ForcedAligner + Nemotron
 
 Qwen3-ASR-1.7B распознаёт речь. Qwen3-ForcedAligner-0.6B определяет границы слов по аудио и расшифровке. Nemotron 3 Diarization определяет активность анонимных говорящих. Пайплайн назначает слова говорящим по времени и сохраняет полную акустическую диаризацию с перебиваниями. [Qwen3-ASR и ForcedAligner](https://github.com/QwenLM/Qwen3-ASR) · [Nemotron 3 Diarization](https://huggingface.co/nvidia/Nemotron-3-Diarization)
@@ -25,7 +26,7 @@ METHOD=proto_call.methods.qwen_asr_forced_aligner
 
 ```bash
 RECORDING=meeting_001
-RUN_ID=qwen_001
+RUN_ID=qwen_d_speaker_gap
 GPU=0
 WAV="$PROJECT_ROOT/data/interim/$RECORDING/audio_16k_mono.wav"
 RUN="$PROJECT_ROOT/data/runs/$RECORDING/qwen_asr_forced_aligner/$RUN_ID"

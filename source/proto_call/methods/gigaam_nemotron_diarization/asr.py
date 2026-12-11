@@ -24,7 +24,7 @@ def recognize(model, request, settings):
     intervals = read(request["diarization"])["regular"]
     recovery = []
     if vad_path := settings.get("recovery_vad_path"):
-        expected = request["key"]["fingerprint"]
+        expected = request["block_checkpoint"]["key"]["fingerprint"]
         if settings.get("recovery_audio_sha256") != expected["audio_sha256"]:
             raise ValueError("Для независимого VAD укажите SHA-256 исходного WAV")
         if digest(vad_path) != expected["external_inputs"]["recovery_vad_sha256"]:

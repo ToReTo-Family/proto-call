@@ -29,8 +29,8 @@ uv sync --project "$PROFILE/diarization_gpu" --locked --python 3.12
 export PYTHONPATH="$PROJECT_ROOT/source"
 METHOD=proto_call.methods.whisperx_pyannote
 RECORDING=meeting_001
-RUN_ID=whisperx_c_more_context
-GPU=0
+RUN_ID=whisperx_b_local_alignment
+GPU=1
 WAV="$PROJECT_ROOT/data/interim/$RECORDING/audio_16k_mono.wav"
 RUN="$PROJECT_ROOT/data/runs/$RECORDING/whisperx_pyannote/$RUN_ID"
 GOLD="$PROJECT_ROOT/data/processed/manual_annotations/$RECORDING/annotations.json"

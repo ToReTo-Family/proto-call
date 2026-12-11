@@ -1,4 +1,3 @@
-
 # Метод 5 · Microsoft VibeVoice-ASR
 
 VibeVoice-ASR одновременно выдаёт текст, границы реплик и анонимные номера говорящих. Пайплайн переводит границы на шкалу всей встречи и сопоставляет говорящих на стыках блоков. [Модель Microsoft](https://huggingface.co/microsoft/VibeVoice-ASR-HF) · [Интерфейс Transformers](https://huggingface.co/docs/transformers/model_doc/vibevoice_asr)
@@ -25,7 +24,7 @@ METHOD=proto_call.methods.vibevoice_asr
 
 ```bash
 RECORDING=meeting_001
-RUN_ID=vibevoice_004
+RUN_ID=vibevoice_a_control
 GPU=1
 WAV="$PROJECT_ROOT/data/interim/$RECORDING/audio_16k_mono.wav"
 RUN="$PROJECT_ROOT/data/runs/$RECORDING/vibevoice_asr/$RUN_ID"

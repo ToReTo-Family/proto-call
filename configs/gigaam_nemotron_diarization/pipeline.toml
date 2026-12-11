@@ -30,9 +30,9 @@ merge_gap_seconds = 0.3
 # Использовать половинную точность для энкодера GigaAM.
 fp16_encoder = true
 # Необязательный путь к JSON независимого VAD с границами в отсчётах исходного WAV 16 кГц.
-# recovery_vad_path = "data/interim/meeting_001/vad.json"
+recovery_vad_path = "data/interim/meeting_001/vad.json"
 # Обязательный при включённом независимом VAD SHA-256 исходного WAV в нижнем регистре.
-# recovery_audio_sha256 = "<SHA-256 исходного WAV 16 кГц>"
+recovery_audio_sha256 = "9a176a80be34fab9cc3d2682addc24852d16685e1bd230c015d629d34c6517e3"
 
 [attribution]
 # Допуск в секундах между двумя лучшими пересечениями. В пределах допуска слово получает unknown.

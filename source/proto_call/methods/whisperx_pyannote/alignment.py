@@ -14,9 +14,20 @@ from .segmentation import RATE, retry_window, samples_for
 from .timestamps import diagnostic, finite, json_native, segments
 
 
-def verified_words(result, text, duration):
+def word_segments(result):
+    if not isinstance(result, dict):
+        raise ValueError("WhisperX вернул результат без объекта выравнивания")
     words = result.get("word_segments", [])
-    if not isinstance(words, list) or text.split() != [w.get("word") for w in words]:
+    if not isinstance(words, list) or any(
+            not isinstance(word, dict) or not isinstance(word.get("word"), str)
+            for word in words):
+        raise ValueError("WhisperX вернул некорректный список слов")
+    return words
+
+
+def verified_words(result, text, duration):
+    words = word_segments(result)
+    if text.split() != [w.get("word") for w in words]:
         return "word_text_mismatch"
     previous = 0.0
     for w in words:
@@ -81,7 +92,7 @@ def repair_word_times(aligned, text, audio, align, max_seconds, limit):
             result = align([dict(start=0.0, end=duration, text=segment)], audio[start:end])
             if verified_words(result, segment, duration):
                 continue
-        except (ValueError, IndexError):
+        except (ValueError, IndexError, ZeroDivisionError):
             continue
         replacement = result["word_segments"]
         if any(w["end"] - w["start"] > max_seconds for w in replacement) or any(
@@ -127,20 +138,22 @@ def align_window(window, native, audio, align, request, phase, *, align_local=No
         text = clean_text(text, text_issues)
         issues.append({"reason": "unresolved_english_speech" if english else "subtitle_credit_removed"})
     if issues:
-        diagnostic(request, window, phase + "_invalid_segments", reason=issues[0]["reason"], issues=issues, native=native)
+        diagnostic(request, window, phase + "_invalid_segments", reason=issues[0]["reason"],
+                   issues=json_native(issues), native=json_native(native))
     if not text:
         return {"words": [], "status": "empty", "issues": issues}
     attempts = [] if issues else [("native", rows)]
     attempts.append(("whole_window", [dict(start=0.0, end=duration, text=text)]))
-    partial = None
+    partial = []
     repair = request.get("config", {}).get("alignment", {})
     limit = repair.get("local_retry_limit", 0)
     for mode, spans in attempts:
         try:
             aligned = align(spans, audio)
+            aligned_words = word_segments(aligned)
             if limit:
                 repaired, stats = repair_word_times(
-                    aligned.get("word_segments", []), text, audio,
+                    aligned_words, text, audio,
                     align_local or align, repair.get("max_word_seconds", 3.0), limit,
                 )
                 if stats:
@@ -148,47 +161,48 @@ def align_window(window, native, audio, align, request, phase, *, align_local=No
                                reason="local_word_alignment", **stats)
                 if stats.get("recovered_words") or stats.get("corrected_words"):
                     aligned = {**aligned, "word_segments": repaired}
+                    aligned_words = repaired
             reason = verified_words(aligned, text, duration)
-        except (ValueError, IndexError) as error:
+        except (ValueError, IndexError, ZeroDivisionError) as error:
             aligned, reason = {}, f"{type(error).__name__}: {error}"
+            aligned_words = []
         if reason:
             issues.append(dict(reason=reason, mode=mode))
-            diagnostic(request, window, phase + "_" + mode + "_failed", reason=reason, native=native,
-                alignment=json_native(aligned))
-            if reason == "invalid_word_time" or any(w.get("local_repair") for w in aligned.get("word_segments", [])):
-                valid = valid_timed_words(aligned["word_segments"], duration)
-                if valid and (partial is None or len(valid) > len(partial)):
+            diagnostic(request, window, phase + "_" + mode + "_failed", reason=reason,
+                       native=json_native(native), alignment=json_native(aligned))
+            if reason == "invalid_word_time" or any(w.get("local_repair") for w in aligned_words):
+                valid = core_words(window, valid_timed_words(aligned_words, duration), with_context=False)
+                if len(valid) > len(partial):
                     partial = valid
             continue
-        words = []
-        tokens = [w["word"].casefold() for w in aligned["word_segments"]]
-        for i, w in enumerate(aligned["word_segments"]):
-            a = window["input_start_sample"] + round(w["start"] * RATE)
-            b = window["input_start_sample"] + round(w["end"] * RATE)
-            if 2 * window["core_start_sample"] <= a+b < 2 * window["core_end_sample"]:
-                words.append(dict(start_sec=float(a/RATE), end_sec=float(b/RATE), transcript=w["word"],
-                    time_source="whisperx_local_repair" if w.get("local_repair") else "whisperx",
-                    block_id=window["block_id"],
-                    context=[tokens[i-1] if i else "", tokens[i+1] if i+1 < len(tokens) else ""]))
-        if issues and not words:
+        words = core_words(window, aligned_words, with_context=True)
+        if not words:
             issues.append(dict(reason="no_verified_core_words", mode=mode))
             diagnostic(request, window, phase + "_context_only", reason="no_verified_core_words",
-                native=native, alignment=json_native(aligned))
-            return dict(words=[], status="failed", issues=issues)
+                native=json_native(native), alignment=json_native(aligned))
+            continue
         return dict(words=words, status=mode, issues=issues)
-    if partial:
-        origin = window["input_start_sample"]
-        words = []
-        for word in partial:
-            a = origin + round(word["start"] * RATE)
-            b = origin + round(word["end"] * RATE)
-            if 2 * window["core_start_sample"] <= a+b < 2 * window["core_end_sample"]:
-                words.append(dict(start_sec=float(a/RATE), end_sec=float(b/RATE), transcript=word["word"],
-                    time_source="whisperx_local_repair" if word.get("local_repair") else "whisperx",
-                    block_id=window["block_id"], context=["", ""]))
-        if words:
-            return dict(words=words, status="partial", issues=issues)
-    return dict(words=[], status="failed", issues=issues)
+    return dict(words=partial, status="partial" if partial else "failed", issues=issues)
+
+
+def core_words(window, aligned_words, *, with_context):
+    origin = window["input_start_sample"]
+    first = 2 * window["core_start_sample"]
+    last = 2 * window["core_end_sample"]
+    tokens = [word["word"].casefold() for word in aligned_words] if with_context else []
+    words = []
+    for index, word in enumerate(aligned_words):
+        start = origin + round(word["start"] * RATE)
+        end = origin + round(word["end"] * RATE)
+        if first <= start + end < last:
+            context = ["", ""]
+            if with_context:
+                context = [tokens[index - 1] if index else "",
+                           tokens[index + 1] if index + 1 < len(tokens) else ""]
+            words.append(dict(start_sec=start / RATE, end_sec=end / RATE, transcript=word["word"],
+                              time_source="whisperx_local_repair" if word.get("local_repair") else "whisperx",
+                              block_id=window["block_id"], context=context))
+    return words
 
 
 def alignment_pass(windows, weights, threads, request, phase):

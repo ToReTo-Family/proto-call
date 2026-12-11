@@ -26,7 +26,7 @@ METHOD=proto_call.methods.gigaam_nemotron_diarization
 
 ```bash
 RECORDING=meeting_001
-RUN_ID=gigaam_001
+RUN_ID=gigaam_d_vad_recovery
 GPU=0
 WAV="$PROJECT_ROOT/data/interim/$RECORDING/audio_16k_mono.wav"
 RUN="$PROJECT_ROOT/data/runs/$RECORDING/gigaam_nemotron_diarization/$RUN_ID"

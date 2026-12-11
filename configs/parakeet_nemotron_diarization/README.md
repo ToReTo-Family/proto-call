@@ -1,4 +1,3 @@
-
 # Метод 2 · Parakeet TDT 0.6B v3 + Nemotron 3 Diarization
 
 Parakeet распознаёт речь и выдаёт время токенов. Пайплайн собирает из них слова, а Nemotron определяет активность анонимных говорящих. Слова связываются с интервалами по времени. При близких вариантах назначения сохраняется признак неоднозначности и метка unknown. Обычная диаризация с перекрытиями сохраняется целиком. [Parakeet в Transformers](https://huggingface.co/docs/transformers/main/model_doc/parakeet) · [Nemotron 3 Diarization](https://huggingface.co/docs/transformers/v5.24.1/model_doc/nemotron3_diarization)
@@ -22,7 +21,7 @@ METHOD=proto_call.methods.parakeet_nemotron_diarization
 
 ```bash
 RECORDING=meeting_001
-RUN_ID=parakeet_d_attribution
+RUN_ID=parakeet_a_control
 GPU=1
 WAV="$PROJECT_ROOT/data/interim/$RECORDING/audio_16k_mono.wav"
 RUN="$PROJECT_ROOT/data/runs/$RECORDING/parakeet_nemotron_diarization/$RUN_ID"
