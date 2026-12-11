@@ -31,4 +31,5 @@ wheels/
 /md/*
 !/md/audio_quality_metrics.md
 !/md/whisperx_improvements.md
+!/md/parakeet_improvements.md
 !/md/proto-сall_pipeline_options.md

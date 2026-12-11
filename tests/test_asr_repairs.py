@@ -4,6 +4,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from proto_call.methods.parakeet_nemotron_diarization.asr import repair_word_times, timed_words
+from proto_call.methods.parakeet_nemotron_diarization.stitching import stitch
 from proto_call.methods.parakeet_nemotron_diarization.repair import retry
 from proto_call.methods.whisperx_pyannote.alignment import align_window
 from proto_call.shared.experiment.artifacts import write
@@ -37,6 +38,39 @@ class ASRRepairsTest(unittest.TestCase):
         self.assertEqual([word["time_source"] for word in words],
                          ["parakeet_tdt", "parakeet_local_interpolation", "parakeet_tdt"])
         self.assertEqual((words[0]["start_sec"], words[0]["end_sec"]), (0.1, 0.3))
+
+    def test_punctuation_and_invalid_token_do_not_discard_neighboring_words(self):
+        tokens = [dict(token="123", start=0.1, end=0.2),
+                  dict(token="-", start=0.2, end=0.2),
+                  dict(token="45", start=0.2, end=0.3),
+                  dict(token=",", start=0.3, end=0.7),
+                  dict(token=" токен", start=0.8, end=0.6),
+                  dict(token=" срок", start=0.8, end=0.9)]
+        words, unresolved = repair_word_times(timed_words("123-45, токен срок", tokens, 1), 1)
+        self.assertFalse(unresolved)
+        self.assertEqual((words[0]["transcript"], words[0]["end_sec"]), ("123-45,", 0.3))
+        self.assertEqual(words[1]["time_source"], "parakeet_local_interpolation")
+        self.assertEqual(words[2]["time_source"], "parakeet_tdt")
+
+    def test_edge_word_remains_in_diagnostics_until_aligned(self):
+        words = timed_words("да нет", [dict(token="да", start=0.1, end=0.2),
+                                     dict(token="нет", start=0.3, end=0.3)], 1)
+        kept, unresolved = repair_word_times(words, 1)
+        self.assertEqual([word["transcript"] for word in kept], ["да"])
+        self.assertEqual(unresolved[0]["transcript"], "нет")
+        self.assertEqual(unresolved[0]["search_start_sec"], 0.2)
+
+    def test_stitch_keeps_full_word_and_distinct_repetition(self):
+        left = dict(input_start_sample=0, core_start_sample=0, core_end_sample=16000)
+        right = dict(input_start_sample=0, core_start_sample=16000, core_end_sample=32000)
+
+        def word(text, start, end):
+            return dict(transcript=text, start_sec=start, end_sec=end, time_source="parakeet_tdt")
+
+        words, seams = stitch([(left, [word("проек", 0.8, 1.05)]),
+                               (right, [word("проект", 0.81, 1.22), word("проект", 1.4, 1.6)])])
+        self.assertEqual([item["transcript"] for item in words], ["проект", "проект"])
+        self.assertEqual([item["kind"] for item in seams], ["fragment"])
 
     @patch("proto_call.methods.parakeet_nemotron_diarization.repair.decode", return_value=("Обсудим сроки", []))
     @patch("proto_call.methods.parakeet_nemotron_diarization.repair.read_audio")
