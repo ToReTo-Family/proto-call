@@ -6,10 +6,10 @@
 
 Выполняйте команды **из корня ProtoCall** на Linux x86_64. Нужны uv, NVIDIA GPU с драйвером, совместимым со сборками CUDA 12.4 и 12.6, команда nvidia-smi и системные библиотеки FFmpeg для TorchCodec. Укажите HF_TOKEN в корневом .env и примите условия доступа к [Community-1 на Hugging Face](https://huggingface.co/pyannote/speaker-diarization-community-1). При необходимости задайте HF_ENDPOINT там же.
 
-| Профиль uv                     | Где выполняется | Что запускает                                                                                                                                                                                                       |
-| ------------------------------------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| configs/whisperx_pyannote             | GPU, PyTorch 2.6.0 cu124      | Whisper через Transformers, выравнивание WhisperX и управление запуском. Команда оценки тоже доступна из этого профиля и работает на CPU. |
-| configs/whisperx_pyannote/diarization_gpu | GPU, PyTorch 2.8.0 cu126 | Community-1 через pyannote.audio 4.0.3. Пайплайн сам запускает интерпретатор этого окружения. |
+| Профиль uv                         | Где выполняется | Что запускает                                                                                                                                                                                                       |
+| ----------------------------------------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| configs/whisperx_pyannote                 | GPU, PyTorch 2.6.0 cu124      | Whisper через Transformers, выравнивание WhisperX и управление запуском. Команда оценки тоже доступна из этого профиля и работает на CPU. |
+| configs/whisperx_pyannote/diarization_gpu | GPU, PyTorch 2.8.0 cu126      | Community-1 через pyannote.audio 4.0.3. Пайплайн сам запускает интерпретатор этого окружения.                                                                               |
 
 ```bash
 PROJECT_ROOT=/home/user/Kachanov/Active/proto-call
@@ -29,7 +29,7 @@ uv sync --project "$PROFILE/diarization_gpu" --locked --python 3.12
 export PYTHONPATH="$PROJECT_ROOT/source"
 METHOD=proto_call.methods.whisperx_pyannote
 RECORDING=meeting_001
-RUN_ID=baseline_003
+RUN_ID=whisperx_c_more_context
 GPU=0
 WAV="$PROJECT_ROOT/data/interim/$RECORDING/audio_16k_mono.wav"
 RUN="$PROJECT_ROOT/data/runs/$RECORDING/whisperx_pyannote/$RUN_ID"

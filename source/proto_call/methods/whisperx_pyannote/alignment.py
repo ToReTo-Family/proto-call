@@ -3,6 +3,7 @@ import gc
 from difflib import SequenceMatcher
 from pathlib import Path
 from time import perf_counter
+from typing import Any
 
 from ...shared.experiment.artifacts import read, write
 from ...shared.experiment.asr_review import clean_text, suspicious
@@ -17,10 +18,13 @@ def verified_words(result, text, duration):
     words = result.get("word_segments", [])
     if not isinstance(words, list) or text.split() != [w.get("word") for w in words]:
         return "word_text_mismatch"
-    previous = 0
+    previous = 0.0
     for w in words:
         a, b = w.get("start"), w.get("end")
-        if (not finite(a) or not finite(b) or not 0 <= a < b <= duration or a < previous
+        if a is None or b is None or not finite(a) or not finite(b):
+            return "invalid_word_time"
+        a, b = float(a), float(b)
+        if (not 0 <= a < b <= duration or a < previous
                 or round(a * RATE) >= round(b * RATE)):
             return "invalid_word_time"
         previous = a
@@ -28,15 +32,19 @@ def verified_words(result, text, duration):
 
 
 def valid_timed_words(words, duration):
-    previous = 0
+    previous = 0.0
     valid = []
     for word in words:
         start, end = word.get("start"), word.get("end")
-        if (finite(start) and finite(end) and previous <= start < end <= duration
+        if start is None or end is None or not finite(start) or not finite(end):
+            continue
+        start, end = float(start), float(end)
+        if (previous <= start < end <= duration
                 and round(start * RATE) < round(end * RATE)):
             previous = start
             valid.append(word)
     return valid
+
 
 def repair_word_times(aligned, text, audio, align, max_seconds, limit):
     tokens = text.split()
@@ -44,14 +52,16 @@ def repair_word_times(aligned, text, audio, align, max_seconds, limit):
     edits = matcher.get_opcodes()
     if any(tag in ("replace", "insert") for tag, *_ in edits):
         return aligned, {"attempts": 0, "text_mismatch": True}
-    words = [{"word": token} for token in tokens]
+    words: list[dict[str, Any]] = [{"word": token} for token in tokens]
     for left, right, count in matcher.get_matching_blocks():
         words[left:left + count] = aligned[right:right + count]
-
     anchors = []
     for index, word in enumerate(words):
         start, end = word.get("start"), word.get("end")
-        if (finite(start) and finite(end) and 0 <= start < end <= len(audio) / RATE
+        if start is None or end is None or not finite(start) or not finite(end):
+            continue
+        start, end = float(start), float(end)
+        if (0 <= start < end <= len(audio) / RATE
                 and round(start * RATE) < round(end * RATE) and end - start <= max_seconds
                 and (not anchors or start >= words[anchors[-1]]["end"])):
             anchors.append(index)
@@ -78,18 +88,29 @@ def repair_word_times(aligned, text, audio, align, max_seconds, limit):
                 a["end"] > b["start"] for a, b in zip(replacement, replacement[1:])):
             continue
         for index, word in enumerate(replacement, left + 1):
-            had_time = finite(words[index].get("start")) and finite(words[index].get("end"))
-            corrected += had_time
-            recovered += not had_time
+            had_time = bool(
+                finite(words[index].get("start"))
+                and finite(words[index].get("end"))
+            )
+            corrected += int(had_time)
+            recovered += int(not had_time)
             words[index] = {**word, "start": word["start"] + start / RATE,
                             "end": word["end"] + start / RATE, "local_repair": True}
-    return words, dict(attempts=attempts, recovered_words=recovered, corrected_words=corrected,
-                       unmatched_tokens=sum(end - start for tag, start, end, *_ in edits
-                                            if tag == "delete"),
-                       words_without_time=sum(not finite(w.get("start")) or not finite(w.get("end"))
-                                              for w in words),
-                       long_intervals=sum(w["end"] - w["start"] > max_seconds for w in words
-                                          if finite(w.get("start")) and finite(w.get("end"))))
+    return words, dict(
+        attempts=int(attempts),
+        recovered_words=int(recovered),
+        corrected_words=int(corrected),
+        unmatched_tokens=sum(end - start for tag, start, end, *_ in edits if tag == "delete"),
+        words_without_time=sum(
+            1 for w in words
+            if not finite(w.get("start")) or not finite(w.get("end"))
+        ),
+        long_intervals=sum(
+            1 for w in words
+            if finite(w.get("start")) and finite(w.get("end"))
+            and w["end"] - w["start"] > max_seconds
+        ),
+    )
 
 
 def align_window(window, native, audio, align, request, phase, *, align_local=None):
@@ -100,7 +121,7 @@ def align_window(window, native, audio, align, request, phase, *, align_local=No
     if text_issues:
         english = any(reason == "english_speech" for _, _, reason in text_issues)
         diagnostic(request, window, phase + "_suspect_text", reason="asr_text_review",
-                   text=text, matches=text_issues)
+            text=text, matches=text_issues)
         if english and phase == "first":
             return {"words": [], "status": "failed", "issues": [{"reason": "english_speech"}]}
         text = clean_text(text, text_issues)
@@ -118,9 +139,10 @@ def align_window(window, native, audio, align, request, phase, *, align_local=No
         try:
             aligned = align(spans, audio)
             if limit:
-                repaired, stats = repair_word_times(aligned.get("word_segments", []), text, audio,
-                                                     align_local or align,
-                                                     repair.get("max_word_seconds", 3.0), limit)
+                repaired, stats = repair_word_times(
+                    aligned.get("word_segments", []), text, audio,
+                    align_local or align, repair.get("max_word_seconds", 3.0), limit,
+                )
                 if stats:
                     diagnostic(request, window, phase + "_" + mode + "_local_repair",
                                reason="local_word_alignment", **stats)
@@ -132,7 +154,7 @@ def align_window(window, native, audio, align, request, phase, *, align_local=No
         if reason:
             issues.append(dict(reason=reason, mode=mode))
             diagnostic(request, window, phase + "_" + mode + "_failed", reason=reason, native=native,
-                       alignment=json_native(aligned))
+                alignment=json_native(aligned))
             if reason == "invalid_word_time" or any(w.get("local_repair") for w in aligned.get("word_segments", [])):
                 valid = valid_timed_words(aligned["word_segments"], duration)
                 if valid and (partial is None or len(valid) > len(partial)):
@@ -144,14 +166,14 @@ def align_window(window, native, audio, align, request, phase, *, align_local=No
             a = window["input_start_sample"] + round(w["start"] * RATE)
             b = window["input_start_sample"] + round(w["end"] * RATE)
             if 2 * window["core_start_sample"] <= a+b < 2 * window["core_end_sample"]:
-                words.append(dict(start_sec=a/RATE, end_sec=b/RATE, transcript=w["word"],
-                                  time_source="whisperx_local_repair" if w.get("local_repair") else "whisperx",
-                                  block_id=window["block_id"],
-                                  context=[tokens[i-1] if i else "", tokens[i+1] if i+1 < len(tokens) else ""]))
+                words.append(dict(start_sec=float(a/RATE), end_sec=float(b/RATE), transcript=w["word"],
+                    time_source="whisperx_local_repair" if w.get("local_repair") else "whisperx",
+                    block_id=window["block_id"],
+                    context=[tokens[i-1] if i else "", tokens[i+1] if i+1 < len(tokens) else ""]))
         if issues and not words:
             issues.append(dict(reason="no_verified_core_words", mode=mode))
             diagnostic(request, window, phase + "_context_only", reason="no_verified_core_words",
-                       native=native, alignment=json_native(aligned))
+                native=native, alignment=json_native(aligned))
             return dict(words=[], status="failed", issues=issues)
         return dict(words=words, status=mode, issues=issues)
     if partial:
@@ -161,9 +183,9 @@ def align_window(window, native, audio, align, request, phase, *, align_local=No
             a = origin + round(word["start"] * RATE)
             b = origin + round(word["end"] * RATE)
             if 2 * window["core_start_sample"] <= a+b < 2 * window["core_end_sample"]:
-                words.append(dict(start_sec=a/RATE, end_sec=b/RATE, transcript=word["word"],
-                                  time_source="whisperx_local_repair" if word.get("local_repair") else "whisperx",
-                                  block_id=window["block_id"], context=["", ""]))
+                words.append(dict(start_sec=float(a/RATE), end_sec=float(b/RATE), transcript=word["word"],
+                    time_source="whisperx_local_repair" if word.get("local_repair") else "whisperx",
+                    block_id=window["block_id"], context=["", ""]))
         if words:
             return dict(words=words, status="partial", issues=issues)
     return dict(words=[], status="failed", issues=issues)
@@ -172,32 +194,29 @@ def align_window(window, native, audio, align, request, phase, *, align_local=No
 def alignment_pass(windows, weights, threads, request, phase):
     import torch
     from whisperx.alignment import align as whisperx_align, load_align_model  # pyright: ignore[reportMissingImports]
-
     torch.set_num_threads(threads)
     started = perf_counter()
     model, metadata = load_align_model("ru", "cuda", model_name=str(weights))
     load_seconds = perf_counter() - started
-
     def align(spans, audio):
         return whisperx_align(spans, model, metadata, audio, "cuda", interpolate_method="nearest")
-
     def align_local(spans, audio):
         return whisperx_align(spans, model, metadata, audio, "cuda", interpolate_method="ignore")
-
     results = {}
     operation = "Повторное выравнивание" if phase == "retry_alignment" else "Выравнивание окон"
     for entry in processing_units(request, windows, operation, "окон"):
         window = {k: v for k, v in entry.items() if k != "native"}
         results[window["block_id"]] = block_result(
             request, phase + "_" + window["block_id"], entry,
-            lambda: align_window(window, entry["native"], samples_for(request, window), align, request, phase,
-                                 align_local=align_local))
+            lambda: json_native(align_window(
+                window, entry["native"], samples_for(request, window), align, request, phase,
+                align_local=align_local)))
     torch.cuda.synchronize()
     return results, load_seconds
 
+
 def align_recording(weights, threads, request):
     import torch
-
     windows = read(request["asr"])["windows"]
     results, load_seconds = alignment_pass(windows, weights, threads, request, "first")
     problems = [w for w in windows if results[w["block_id"]]["issues"]]
@@ -231,35 +250,34 @@ def align_recording(weights, threads, request):
             if not result["words"]:
                 result["status"] = "unresolved"
                 diagnostic(request, {k: v for k, v in entry.items() if k != "native"}, "unresolved",
-                           reason="retry_without_verified_core_words", native=entry["native"], issues=result["issues"])
+                    reason="retry_without_verified_core_words", native=entry["native"], issues=result["issues"])
             results[key] = result
-
     gaps, words, partial_windows = [], [], []
     for entry in windows:
         key = entry["block_id"]
         result = results[key]
         if result["status"] == "unresolved":
             gaps.append(dict(block_id=key, start_sec=entry["core_start_sample"]/RATE,
-                             end_sec=entry["core_end_sample"]/RATE))
+                end_sec=entry["core_end_sample"]/RATE))
         elif result["status"] == "partial" or any(
                 issue["reason"] == "unresolved_english_speech" for issue in result["issues"]):
             partial_windows.append(key)
             progress(request, "window_partially_aligned", level="WARNING", block_id=key,
-                     verified_words=len(result["words"]))
+                verified_words=len(result["words"]))
         elif result["issues"] or key in retry_ids:
             progress(request, "window_recovered", block_id=key, mode=result["status"],
-                     after_retry=key in retry_ids, core_start_sample=entry["core_start_sample"],
-                     core_end_sample=entry["core_end_sample"])
+                after_retry=key in retry_ids, core_start_sample=entry["core_start_sample"],
+                core_end_sample=entry["core_end_sample"])
         for word in result["words"]:
             if words and seam_duplicate(words[-1], word):
                 progress(request, "boundary_duplicate", block_id=key, start_sec=word["start_sec"],
-                         end_sec=word["end_sec"], transcript=word["transcript"])
+                    end_sec=word["end_sec"], transcript=word["transcript"])
                 continue
             words.append(word)
     summary = dict(problem_windows=len(problems), retry_windows=len(pending),
-                   recovered_windows=len(problems)-len(gaps)-len(partial_windows), unresolved=gaps,
-                   partial_windows=partial_windows,
-                   unresolved_seconds=sum(g["end_sec"]-g["start_sec"] for g in gaps))
+        recovered_windows=len(problems)-len(gaps)-len(partial_windows), unresolved=gaps,
+        partial_windows=partial_windows,
+        unresolved_seconds=sum(g["end_sec"]-g["start_sec"] for g in gaps))
     write(Path(request["log_root"]) / "logs/asr_diagnostics/summary.json", summary)
     progress(request, "alignment_summary", **summary)
     if not words:
@@ -267,6 +285,7 @@ def align_recording(weights, threads, request):
     for word in words:
         word.pop("context")
     return {"words": words, "asr_quality": summary}, load_seconds
+
 
 def seam_duplicate(left, right):
     if left["block_id"] == right["block_id"] or left["transcript"].casefold() != right["transcript"].casefold():

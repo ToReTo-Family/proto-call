@@ -9,11 +9,13 @@ PROJECT_ROOT=/home/user/Kachanov/Active/proto-call
 cd "$PROJECT_ROOT"
 uv sync --locked --python 3.12 --group evaluation
 
+  --prediction "$PROJECT_ROOT/data/runs/meeting_001/parakeet_nemotron_diarization/parakeet_a_control/prediction.json" \
+
 uv run --locked --group evaluation python -m proto_call.shared.evaluation \
   --reference "$PROJECT_ROOT/data/processed/manual_annotations/meeting_001/annotations.json" \
-  --prediction "$PROJECT_ROOT/data/runs/meeting_001/whisperx_pyannote/baseline_001/prediction.json" \
+  --prediction "$PROJECT_ROOT/data/runs/meeting_001/parakeet_nemotron_diarization/parakeet_d_attribution/prediction.json" \
   --status draft --audio-root "$PROJECT_ROOT" \
-  --output "$PROJECT_ROOT/data/runs/meeting_001/comparison.json"
+  --output "$PROJECT_ROOT/data/runs/meeting_001/parakeet_nemotron_diarization/parakeet_d_attribution/comparison.json"
 ```
 
 ### Windows PowerShell
